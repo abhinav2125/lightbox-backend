@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Camera Configuration Control</title>
+  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css">
+  <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <style>
+    .config-container { margin-top: 20px; max-height: 600px; overflow-y: auto; }
+    .hidden { display: none; }
+    #countdown-timer { font-size: 24px; font-weight: bold; color: red; text-align: center; margin-top: 10px; }
+    #start-capture { font-size: 20px; font-weight: bold; padding: 15px; }
+    .btn-label {
+        position: absolute;
+        top: -1px;
+        left: 2px;
+        font-size: 12px;
+        font-weight: bold;
+        color: inherit; /* Matches the button text color */
+        opacity: 0.7; /* Makes it slightly less prominent */
+    }
+
+    .btn-wrapper {
+        position: relative;
+        display: inline-block;
+    }
+
+    button {
+        position: relative;
+        padding-left: 22px; /* Adds space to the left for the number */
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1 class="mt-4 text-danger">Camera Configuration Control TESTING</h1>
+
+    <!-- Alerts -->
+    <div id="alert-container"></div>
+
+    <!-- Configuration Filter -->
+    <!-- <div class="input-group my-3">
+      <input type="text" id="config-search" class="form-control" placeholder="Search settings...">
+      <div class="input-group-append">
+        <button class="btn btn-secondary" type="button" onclick="resetSearch()">Reset</button>
+      </div>
+    </div> -->
+
+    <!-- Customization Panel -->
+    <!-- <button class="btn btn-info mb-3" id="toggle-customization">Customize UI</button>
+    <div id="config-customization" class="card p-3 hidden"></div> -->
+
+    <!-- Configuration Settings -->
+    <!-- <div id="config-list" class="config-container"></div> -->
+
+    <!-- Save Changes Button -->
+    <!-- <button id="save-all" class="btn btn-primary mt-3">Save All Changes</button> -->
+
+    <!-- Capture Label Image Button -->
+    <div class="btn-wrapper">
+      <button id="capture-label" class="btn btn-warning mt-3">
+          <span class="btn-label">1</span> Capture Label
+      </button>
+  </div>
+    <!-- Capture Batch Image Button -->
+    <div class="btn-wrapper">
+      <button id="capture-batch" class="btn btn-danger mt-3">
+          <span class="btn-label">2</span> Capture Batch Image
+      </button>
+  </div>
+  
+  <!-- Capture Sheer Image Button -->
+  <div class="btn-wrapper">
+      <button id="capture-sheer" class="btn btn-primary mt-3">
+          <span class="btn-label">3</span> Capture Sheer Image
+      </button>
+  </div>
+  
+  <!-- Toggle Top Light Button -->
+  <div class="btn-wrapper">
+      <button id="toggle-top-light" class="btn btn-secondary mt-3">
+          <span class="btn-label">4</span> Toggle Top Light
+      </button>
+  </div>
+    
+    <!-- Prominent Start Capture Button -->
+    <button id="start-capture" class="btn btn-success btn-lg btn-block mt-3">Start Capture</button>
+
+    
+
+    <!-- Countdown Timer -->
+    <div id="countdown-timer"></div>
+
+    <!-- Display API Response -->
+    <div id="capture-response" class="mt-3"></div>
+    <!-- Camera Config Table -->
+    <h2 class="mt-4">Current Camera Settings</h2>
+    <table class="table table-bordered mt-3">
+      <thead class="thead-dark">
+        <tr>
+          <th>ISO</th>
+          <th>Color Temperature</th>
+          <th>Aperture</th>
+          <th>Shutter Speed</th>
+          <th>Focus Mode</th>
+        </tr>
+      </thead>
+      <tbody id="camera-config-table">
+        <tr>
+          <td id="iso">-</td>
+          <td id="color-temp">-</td>
+          <td id="aperture">-</td>
+          <td id="shutter-speed">-</td>
+          <td id="focus-mode">-</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    let originalConfigs = {};
+
+    function showAlert(message, type) {
+      $("#alert-container").html(`<div class="alert alert-${type}">${message}</div>`);
+      setTimeout(() => $(".alert").fadeOut(), 3000);
+    }
+
+    function fetchConfigs() {
+      $.get('/api/v1/camera-status/camera-configs/', function(response) {
+        $.get('/api/v1/get-user-preferences/', function(prefResponse) {
+          applyUserPreferences(response.data, prefResponse.preferences);
+          renderCustomizationOptions(response.data, prefResponse.preferences);
+        });
+      }).fail(() => showAlert("Error fetching configurations", "danger"));
+    }
+
+    function applyUserPreferences(configs, preferences) {
+      let container = $("#config-list").empty();
+      let prefMap = {};
+      preferences.forEach(pref => prefMap[pref.config_name] = pref);
+
+      configs.forEach(config => {
+        let pref = prefMap[config.name];
+        if (!pref || !pref.is_active) return;
+
+        let inputHtml = generateInput(config, pref.display_type);
+        container.append(`
+          <div class="form-group config-group">
+            <label for="${config.name}">${config.label} (${config.name})</label>
+            ${inputHtml}
+            <button class="btn btn-sm btn-success mt-2 update-config" data-config="${config.name}">Update</button>
+          </div>
+        `);
+      });
+    }
+
+    function generateInput(config, displayType) {
+      if (displayType === "slider" && config.range) {
+        return `<input type="range" class="form-control" id="${config.name}" value="${config.value}" min="${config.range[0]}" max="${config.range[config.range.length - 1]}">`;
+      } else if (displayType === "dropdown" && config.range) {
+        return `<select class="form-control" id="${config.name}">${config.range.map(choice => `<option value="${choice}" ${choice == config.value ? 'selected' : ''}>${choice}</option>`)}</select>`;
+      } else {
+        return `<input type="text" class="form-control" id="${config.name}" value="${config.value}">`;
+      }
+    }
+
+    function renderCustomizationOptions(configs, preferences) {
+      let container = $("#config-customization").empty();
+      configs.forEach(config => {
+        let pref = preferences.find(p => p.config_name === config.name) || { display_type: "text", is_active: true };
+        container.append(`
+          <div class="form-group">
+            <label>${config.label} (${config.name})</label>
+            <select class="form-control config-display-type" data-config="${config.name}">
+              <option value="slider" ${pref.display_type === 'slider' ? 'selected' : ''}>Slider</option>
+              <option value="dropdown" ${pref.display_type === 'dropdown' ? 'selected' : ''}>Dropdown</option>
+              <option value="text" ${pref.display_type === 'text' ? 'selected' : ''}>Text</option>
+            </select>
+            <input type="checkbox" class="config-active" data-config="${config.name}" ${pref.is_active ? 'checked' : ''}> Show
+          </div>
+        `);
+      });
+      container.append('<button id="save-preferences" class="btn btn-success mt-3">Save Preferences</button>');
+    }
+
+    $(document).on("click", ".update-config", function() {
+      let configName = $(this).data("config");
+      let newValue = $("#" + configName).val();
+
+      $.post("/api/set-camera-config-test/", JSON.stringify({ param_name: configName, param_value: newValue }), function() {
+        showAlert(`Updated ${configName} successfully`, "success");
+      }).fail(() => showAlert(`Error updating ${configName}`, "danger"));
+    });
+
+    $(document).on("click", "#save-all", function() {
+      let batchData = [];
+      $("#config-list .form-control").each(function() {
+        let configName = $(this).attr("id");
+        let newValue = $(this).val();
+        batchData.push({ param_name: configName, param_value: newValue });
+      });
+
+      $.post("/api/batch-set-camera-config-test/", JSON.stringify({ request: batchData }), function() {
+        showAlert("Batch update successful", "success");
+      }).fail(() => showAlert("Error performing batch update", "danger"));
+    });
+
+    $(document).on("click", "#toggle-customization", function() {
+      $("#config-customization").toggleClass("hidden");
+    });
+
+    $(document).on("click", "#save-preferences", function() {
+      let preferences = [];
+      $(".config-display-type").each(function() {
+        let configName = $(this).data("config");
+        let displayType = $(this).val();
+        let isActive = $(`.config-active[data-config="${configName}"]`).prop("checked");
+
+        preferences.push({ config_name: configName, display_type: displayType, is_active: isActive });
+      });
+
+      $.post("/api/save-user-preferences-test/", JSON.stringify({ preferences: preferences }), function() {
+        showAlert("Preferences saved successfully", "success");
+      }).fail(() => showAlert("Error saving preferences", "danger"));
+    });
+
+    $("#config-search").on("keyup", function() {
+      let query = $(this).val().toLowerCase();
+      $(".config-group").each(function() {
+        $(this).toggle($(this).text().toLowerCase().indexOf(query) > -1);
+      });
+    });
+
+    function resetSearch() {
+      $("#config-search").val("");
+      $(".config-group").show();
+    }
+
+    function getCSRFToken() {
+    let csrftoken = null;
+    document.cookie.split(';').forEach(cookie => {
+        let [name, value] = cookie.trim().split('=');
+        if (name === "csrftoken") csrftoken = value;
+    });
+    return csrftoken;
+}
+
+
+$(document).on("click", "#capture-batch", function() {
+    let button = $(this); // Get button reference
+    button.prop("disabled", true); // Disable button
+    let originalText = button.html(); // Store original button text
+    button.html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Capturing...'); // Show loading spinner
+
+    $.ajax({
+        url: "/api/v1/capture-batch-test",
+        method: "POST",
+        contentType: "application/json",
+        headers: { "X-CSRFToken": getCSRFToken() }, // Include CSRF token
+        data: JSON.stringify({"mount_point": "/mnt/synology"}), // Send request data
+        success: function(response) {
+            $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
+        },
+        error: function(xhr) {
+            showAlert(`Error capturing batch image: ${xhr.responseText}`, "danger");
+        },
+        complete: function() {
+            button.prop("disabled", false); // Re-enable button
+            button.html(originalText); // Restore original text
+        }
+    });
+});
+
+function disableButtons() {
+      $("button").prop("disabled", true);
+    }
+
+    function enableButtons() {
+      $("button").prop("disabled", false);
+    }
+
+    $(document).on("click", "#capture-label", function() {
+      let button = $(this);
+      button.prop("disabled", true);
+      let originalText = button.html();
+      button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Label...');
+
+      $.ajax({
+        url: "/api/v1/capture-label-test",
+        method: "POST",
+        contentType: "application/json",
+        headers: { "X-CSRFToken": getCSRFToken() },
+        data: JSON.stringify({"mount_point": "/mnt/synology"}), // Modify as needed
+        success: function(response) {
+          $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
+        },
+        error: function(xhr) {
+          showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
+        },
+        complete: function() {
+          button.prop("disabled", false);
+          button.html(originalText);
+        }
+      });
+    });
+
+
+    function captureSheer() {
+    let button = $("#capture-sheer");
+    button.prop("disabled", true);
+    let originalText = button.html();
+    button.html('<span class="spinner-border spinner-border-sm"></span> Capturing sheer...');
+
+    $.ajax({
+        url: "/api/v1/capture-sheer-test",
+        method: "POST",
+        contentType: "application/json",
+        headers: { "X-CSRFToken": getCSRFToken() },
+        data: JSON.stringify({"mount_point": "/mnt/synology"}), // Modify as needed
+        success: function(response) {
+            $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
+        },
+        error: function(xhr) {
+            showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
+        },
+        complete: function() {
+            button.prop("disabled", false);
+            button.html(originalText);
+        }
+    });
+}
+
+    fetchConfigs();
+
+    function captureBatch() {
+      let button = $("#capture-batch");
+      button.prop("disabled", true);
+      let originalText = button.html();
+      button.html('<span class="spinner-border spinner-border-sm"></span> Capturing...');
+
+      $.ajax({
+        url: "/api/v1/capture-batch-test",
+        method: "POST",
+        contentType: "application/json",
+        headers: { "X-CSRFToken": getCSRFToken() },
+        data: JSON.stringify({"mount_point": "/mnt/synology"}),
+        success: function(response) {
+          $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
+        },
+        error: function(xhr) {
+          showAlert(`Error capturing batch image: ${xhr.responseText}`, "danger");
+        },
+        complete: function() {
+          button.prop("disabled", false);
+          button.html(originalText);
+          enableButtons();
+        }
+      });
+    }
+    function startCountdown(seconds, callback) {
+      let countdownDiv = $("#countdown-timer");
+      countdownDiv.html(`Starting batch execution in ${seconds} seconds...`);
+
+      let countdown = setInterval(function() {
+        seconds--;
+        countdownDiv.html(`Starting batch execution in ${seconds} seconds...`);
+        if (seconds <= 0) {
+          clearInterval(countdown);
+          countdownDiv.html(""); // Clear timer text
+          if (callback) callback();
+        }
+      }, 1000);
+    }
+
+    function captureLabel(callback) {
+      let button = $("#capture-label");
+      button.prop("disabled", true);
+      let originalText = button.html();
+      button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Label...');
+
+      $.ajax({
+        url: "/api/v1/capture-label-test",
+        method: "POST",
+        contentType: "application/json",
+        headers: { "X-CSRFToken": getCSRFToken() },
+        data: JSON.stringify({"mount_point": "/mnt/synology"}), 
+        success: function(response) {
+          $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
+          if (callback) callback();
+        },
+        error: function(xhr) {
+          showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
+          enableButtons();
+        },
+        complete: function() {
+          button.prop("disabled", false);
+          button.html(originalText);
+        }
+      });
+    }
+    $("#start-capture").on("click", function() {
+      disableButtons(); // Disable all buttons
+      $("#start-capture").prop("disabled", true); // Keep Start Capture disabled
+
+      captureLabel(function() {
+        startCountdown(10, function() {
+          captureBatch();
+        });
+      });
+    });
+
+    $("#capture-label").on("click", function() {
+      captureLabel();
+    });
+
+    $("#capture-batch").on("click", function() {
+      captureBatch();
+    });
+
+    $("#capture-sheer").on("click", function() {
+      captureSheer();
+    });
+
+    $(document).keydown(function(event) {
+    if (event.which === 49) { // Key "1"
+        $("#capture-label").trigger("click");
+
+    } else if (event.which === 50) { // Key "2"
+        $("#capture-batch").trigger("click");
+
+    }else if (event.which === 51) { // Key "3"
+        $("#capture-sheer").trigger("click");
+    }
+});
+
+$(document).ready(function() {
+    let lightOn = false; // Track the state of the light
+
+    function toggleTopLight() {
+        let button = $("#toggle-top-light");
+        let action = lightOn ? "off" : "on"; // Toggle action based on state
+        let url = `/api/v1/camera-status/lights/${action}/27/`;
+
+        button.prop("disabled", true); // Disable button while request is processing
+        button.html('<span class="spinner-border spinner-border-sm"></span> Processing...');
+
+        $.ajax({
+            url: url,
+            method: "POST",
+            headers: { "X-CSRFToken": getCSRFToken() }, // Include CSRF token if needed
+            success: function() {
+                lightOn = !lightOn; // Toggle state on success
+                button.removeClass(lightOn ? "btn-secondary" : "btn-success")
+                      .addClass(lightOn ? "btn-success" : "btn-secondary")
+                      .html(lightOn ? "Turn Off" : "Toggle Top Light");
+            },
+            error: function(xhr) {
+                showAlert(`Error toggling light: ${xhr.responseText}`, "danger");
+            },
+            complete: function() {
+                button.prop("disabled", false); // Re-enable button after request completes
+            }
+        });
+    }
+
+    // Event listener for button click
+    $("#toggle-top-light").click(toggleTopLight);
+
+    // Event listener for pressing "4" key
+    $(document).keydown(function(event) {
+        if (event.which === 52) { // Key "4"
+            toggleTopLight();
+        }
+    });
+
+
+    function fetchCameraSettings() {
+        $.ajax({
+          url: '/api/v1/camera-status/camera-configs/',
+          type: 'GET',
+          success: function(response) {
+            let settings = response.data;
+            if (settings && settings.length) {
+              settings.forEach(setting => {
+                switch (setting.name) {
+                  case "iso":
+                    $("#iso").text(setting.value || '-');
+                    break;
+                  case "colortemperature":
+                    $("#color-temp").text(setting.value || '-');
+                    break;
+                  case "5007":
+                    $("#aperture").text(setting.value || '-');
+                    break;
+                  case "shutterspeed":
+                    $("#shutter-speed").text(setting.value || '-');
+                    break;
+                  case "focusmode":
+                    $("#focus-mode").text(setting.value || '-');
+                    break;
+                }
+              });
+            }
+          },
+          error: function() {
+            console.error("Failed to fetch camera settings");
+          }
+        });
+      }
+      fetchCameraSettings();
+      setInterval(fetchCameraSettings, 5000); 
+});
+
+// TurnOnLight.post() got an unexpected keyword argument 'pin'
+  </script>
+</body>
+</html>
