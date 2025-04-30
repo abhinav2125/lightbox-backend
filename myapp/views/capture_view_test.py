@@ -15,7 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 import sys
 from datetime import datetime
-
+import glob
 
 class LightAndNfsMixin:
     def turn_on_light(self, pin_number):
@@ -255,6 +255,7 @@ class CaptureImageView(APIView):
         except Exception as e:
             logging.error(f"Error turning on light with description '{description}': {e}")
 
+"""
 @method_decorator(csrf_exempt, name='dispatch')  # Disable CSRF for this API
 class CaptureBatchImageView(APIView, LightAndNfsMixin):
     CAPTURE_DIR = "/capture"
@@ -362,6 +363,161 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
                 "success": True,
                 "msg": "Batch image capture completed and images downloaded.",
                 "data": {"captured_files": [img.name for img in captured_images]}
+            }, status=status.HTTP_200_OK)
+
+        except gp.GPhoto2Error as e:
+            logging.error(f"gPhoto2 error: {e}")
+            return Response({
+                "success": False,
+                "msg": str(e),
+                "data": {}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception as e:
+            logging.error(f"Unexpected error: {e}")
+            return Response({
+                "success": False,
+                "msg": "An unexpected error occurred.",
+                "data": {"error": str(e)}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+"""
+
+class CaptureBatchImageView(APIView, LightAndNfsMixin):
+    CAPTURE_DIR = "/capture"
+    NAS_IP = "192.168.1.200"
+    NFS_SHARE = "volume2/lightbox"
+    
+    def get_next_group_number(self, mount_point):
+        """Find the highest group number from existing files and increment it."""
+        pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
+        existing_files = glob.glob(pattern)
+        max_group = 0
+        for file in existing_files:
+            filename = os.path.basename(file)
+            try:
+                group_num = int(filename.split('_')[0])
+                max_group = max(max_group, group_num)
+            except (ValueError, IndexError):
+                continue
+        return max_group + 1
+
+    def post(self, request):
+        captured_images = []  # Store captured image names
+        try:
+            # Set locale and configure logging
+            locale.setlocale(locale.LC_ALL, '')
+
+            mount_point = request.data.get('mount_point')
+            if not mount_point:
+                return Response({
+                    "success": False,
+                    "msg": "mount_point is required.",
+                    "data": {}
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            try:
+                device = MountedDevice.objects.get(path=mount_point)
+            except MountedDevice.DoesNotExist:
+                return Response({
+                    "success": False,
+                    "msg": f"mount_point {mount_point} is not found in the database.",
+                    "data": {}
+                }, status=status.HTTP_404_NOT_FOUND)
+
+            # Ensure the NFS share is mounted
+            self.mount_nfs(mount_point)
+
+            # Initialize the camera
+            camera = gp.Camera()
+            camera.init()
+
+            # Set camera to save images on the memory card
+            config = camera.get_config()
+
+            # Optionally set additional configurations from request data
+            config_data = request.data.get('config', {})
+            if config_data:
+                self.set_camera_config(config, config_data)
+                camera.set_config(config)
+
+            # Turn off all lights before starting the capture process
+            self.turn_off_all_lights()
+
+            first_photo = True
+            image_count = 1
+            # Get the next group number for this batch
+            group_number = self.get_next_group_number(mount_point)
+            group_prefix = f"{group_number:02d}"  # Format as two digits (e.g., 01)
+
+            # Retrieve all light pins and capture images
+            pins = LightPin.objects.all()
+
+            for pin in pins:
+                # Ensure all lights are off before turning on the next light
+                self.turn_off_all_lights()
+
+                # Turn on the light for the current pin
+                self.turn_on_light(pin.pin_number)
+
+                # Capture the image
+                if first_photo:
+                    os.system("gphoto2 --set-config /main/capturesettings/focusmode=1")  # Switch to AF
+                else:
+                    os.system("gphoto2 --set-config /main/capturesettings/focusmode=0")  # Switch to MF
+                
+                image_captured = False
+                retries = 3
+                for attempt in range(retries):
+                    try:
+                        camera.trigger_capture()
+                    except gp.GPhoto2Error as e:
+                        logging.warning(f"Capture attempt {attempt + 1} failed for pin {pin.description}: {e}")
+                        continue
+
+                    # Wait for the event to confirm capture
+                    while True:
+                        event_type, event_data = camera.wait_for_event(1000)
+                        if event_type == gp.GP_EVENT_FILE_ADDED:
+                            image_filename = f"{group_prefix}_{pin.description}.-fetch
+                            image_filepath = os.path.join(mount_point + self.CAPTURE_DIR, image_filename)
+
+                            # Retrieve and save image
+                            try:
+                                camera_file = camera.file_get(event_data.folder, event_data.name, gp.GP_FILE_TYPE_NORMAL)
+                                camera_file.save(image_filepath)
+                                camera.file_delete(event_data.folder, event_data.name)
+                                if os.path.exists(image_filepath):
+                                    captured_images.append(image_filename)
+                                    image_captured = True
+                                else:
+                                    logging.error(f"Failed to save image: {image_filepath}")
+                            except gp.GPhoto2Error as e:
+                                logging.error(f"Failed to save image for pin {pin.description}: {e}")
+                            break
+                        else:
+                            logging.warning("No image event detected, retrying...")
+                            continue
+                
+                    if image_captured:
+                        break  # Exit retry loop after successful capture
+
+                if not image_captured:
+                    logging.error(f"Failed to capture image for pin {pin.description} after {retries} attempts")
+
+                if first_photo:
+                    os.system("gphoto2 --set-config /main/capturesettings/focusmode=0")
+                    first_photo = False
+
+                image_count += 1
+                # Turn off the light after capturing the image
+                self.turn_off_light(pin.pin_number)
+
+            # Release the camera
+            camera.exit()
+
+            return Response({
+                "success": True,
+                "msg": "Batch image capture completed and images downloaded.",
+                "data": {"captured_files": captured_images}
             }, status=status.HTTP_200_OK)
 
         except gp.GPhoto2Error as e:
