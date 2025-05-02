@@ -53,6 +53,32 @@ class LightPinDetailView(APIView):
         except LightPin.DoesNotExist:
             return Response({"success": False, "msg": "Pin not found.", "data": {}}, status=status.HTTP_404_NOT_FOUND)
 
+
+class LightStatusView(APIView):
+    def get(self, request):
+        try:
+            pins = LightPin.objects.all()
+            status_data = []
+            for pin in pins:
+                # Check pin status using pinctrl get
+                result = subprocess.run(["pinctrl", "get", str(pin.pin_number)], capture_output=True, text=True)
+                is_on = "lo" in result.stdout.lower()  # Assuming 'dl' indicates low/on state
+                status_data.append({
+                    "id": pin.id,
+                    "pin_number": pin.pin_number,
+                    "is_on": is_on
+                })
+            return Response({
+                "success": True,
+                "msg": "Light statuses retrieved successfully.",
+                "data": status_data
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({
+                "success": False,
+                "msg": f"Error retrieving light statuses: {str(e)}",
+                "data": []
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 class TurnOffAllLights(APIView):
     def post(self, request):
         try:

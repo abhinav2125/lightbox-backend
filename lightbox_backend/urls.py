@@ -12,19 +12,41 @@ from myapp.views.live_view_view import LiveViewView
 from myapp.views.camera_status_view import CameraStatusView
 from myapp.views.disk_info_view import DiskInfoView
 from myapp.views.file_management_view import MountedDeviceListCreateView, MountedDeviceDetailView
-from myapp.views.light_control_view import LightPinListCreateView, LightPinDetailView, TurnOffAllLights, TurnOnLight, TurnOffLight
+from myapp.views.light_control_view import LightPinListCreateView, LightPinDetailView, TurnOffAllLights, TurnOnLight, TurnOffLight, LightStatusView
 from myapp.views.USBDeviceControlView import USBDeviceListView, USBDeviceControlView
 from myapp.views.show_images_view import ShowImagesView
 from myapp.views.user_camera_config_view import GetUserPreferences
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from myapp.views.image_list_view import ImageGroupListView, image_groups_page
+from django.conf.urls.static import static
+from django.conf import settings
+
+@api_view(['GET'])
+def health_check(request):
+    return Response({
+        'responseStatus': {
+            'status': status.HTTP_200_OK,
+            'message': 'Backend service is running'
+        },
+        'responseData': {
+            'status': 'healthy',
+            'version': '1.0.0'
+        }
+    })
+
+
 urlpatterns = [
     
     path('admin/', admin.site.urls),
+    path('health/', health_check, name='health_check'),
     #path('api/v1/camera-status/api/items/', ItemListView.as_view(), name='item-list'),
     #path('api/v1/camera-status/api/items/<int:item_id>/', ItemDetailView.as_view(), name='item-detail'),
     path('api/v1/camera-status/camera-info/', CameraInfoView.as_view(), name='camera-info'),
     path('api/v1/camera-status/lights/off-all/', TurnOffAllLights.as_view(), name='turn_off_all_lights'),
     path('api/v1/camera-status/lights/on/<int:pin>/', TurnOnLight.as_view(), name='turn_on_light'),
     path('api/v1/camera-status/lights/off/<int:pin>/', TurnOffLight.as_view(), name='turn_off_light'),
+    path('api/v1/camera-status/light-status/', LightStatusView.as_view(), name='light-status'),
     path('api/v1/camera-status/camera-configs/iso/', CameraSettingsView.as_view(), name='camera-iso'),
     path('api/v1/camera-status/camera-configs/', CameraSettingsView.as_view(), name='camera-settings'),
     path('api/v1/camera-status/set-config/', SetCameraConfigView.as_view(), name='set-camera-config'),
@@ -63,5 +85,11 @@ urlpatterns = [
     path('api/v1/capture-batch-test', CaptureBatchImageViewTest.as_view(), name='capture_batch_test'),
     path('api/v1/capture-label-test', CaptureLabelImageView.as_view(), name='capture_label_test'),
     path('api/v1/capture-sheer-test', CaptureSheerImageView.as_view(), name='capture_sheer_test'),
-]
+
+    path('api/v1/image-groups/', ImageGroupListView.as_view(), name='image-groups'),
+    path('image-groups/', image_groups_page.as_view(), name='image-groups-page'),
+
+
+
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 #    path('camera-configs/', CameraSettingsView.as_view(), name='camera-settings'),
