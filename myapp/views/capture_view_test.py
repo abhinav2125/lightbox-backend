@@ -1,5 +1,3 @@
-# myapp/views/capture_image_view.py
-
 import locale
 import logging
 import gphoto2 as gp
@@ -16,6 +14,8 @@ from django.utils.decorators import method_decorator
 import sys
 from datetime import datetime
 import glob
+import signal
+from django.conf import settings
 
 class LightAndNfsMixin:
     def turn_on_light(self, pin_number):
@@ -436,17 +436,6 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
                     "data": {}
                 }, status=status.HTTP_400_BAD_REQUEST)
 
-            # pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*")
-            # existing_files = glob.glob(pattern)
-            # images = []
-            # for file in existing_files:
-            #     images.append(file)
-            # return Response({
-            #     "success": True,
-            #     "msg": "TEST",
-            #     "data": {"existing_files": images}
-            # }, status=status.HTTP_200_OK)
-
             try:
                 MountedDevice.objects.get(path=mount_point)
             except MountedDevice.DoesNotExist:
@@ -477,7 +466,7 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
             self.turn_off_all_lights()
             self.turn_on_light(pin_number)
             time.sleep(0.5)
-	    # Generate group number
+            # Generate group number
             group_number = self.get_next_group_number(mount_point)
             group_prefix = f"{group_number:02d}"
             
@@ -572,18 +561,6 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
             # Turn off all lights before starting the capture process
             self.turn_off_all_lights()
 
-            # pins = LightPin.objects.filter(description="1-top")
-            # if pins.exists():
-            #     pin_number = pins.first().pin_number  # Get the pin_number of the first match
-            # else:
-            #     return Response({
-            #         "success": False,
-            #         "msg": f"pin for 1-top is not found.",
-            #         "data": {}
-            #     }, status=status.HTTP_404_NOT_FOUND)
-
-            self.turn_off_all_lights()
-            # self.turn_on_light(pin_number)
             os.system("gphoto2 --set-config /main/capturesettings/focusmode=1")
             camera.trigger_capture()
             while True:
@@ -600,7 +577,6 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
                     print("No image event detected, retrying...")
 
             os.system("gphoto2 --set-config /main/capturesettings/focusmode=0")
-            # self.turn_off_light(pin_number)
             camera.exit()
 
             return Response({
@@ -614,6 +590,149 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
             return Response({
                 "success": False,
                 "msg": str(e),
+                "data": {}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception as e:
+            logging.error(f"Unexpected error: {e}")
+            return Response({
+                "success": False,
+                "msg": "An unexpected error occurred.",
+                "data": {"error": str(e)}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ExecuteCameraCommandsView(APIView):
+    """Execute specific gphoto2 commands to control camera settings."""
+    def post(self, request):
+        try:
+            # Log the start of the command execution
+            logging.info("Executing gphoto2 camera commands")
+
+            # Execute the gphoto2 commands in sequence
+            commands = [
+                ["gphoto2", "--set-config", "/main/actions/autofocus=1"],
+                ["gphoto2", "--set-config", "/main/other/d2c1=1"],
+                ["gphoto2", "--set-config", "/main/actions/autofocus=0"]
+            ]
+
+            for cmd in commands:
+                result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+                logging.info(f"Executed command: {' '.join(cmd)}, Output: {result.stdout}")
+
+            return Response({
+                "success": True,
+                "msg": "Camera commands executed successfully.",
+                "data": {}
+            }, status=status.HTTP_200_OK)
+
+        except subprocess.CalledProcessError as e:
+            logging.error(f"Error executing gphoto2 command: {e.stderr}")
+            return Response({
+                "success": False,
+                "msg": f"Failed to execute camera commands: {e.stderr}",
+                "data": {}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception as e:
+            logging.error(f"Unexpected error: {e}")
+            return Response({
+                "success": False,
+                "msg": "An unexpected error occurred.",
+                "data": {"error": str(e)}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@method_decorator(csrf_exempt, name='dispatch')
+class LiveViewCameraView(APIView):
+    """Start and manage the camera live view using gphoto2."""
+    def post(self, request):
+        try:
+            # Log the start of live view
+            logging.info("Starting camera live view")
+
+            # Define the output file for the live view stream
+            live_view_dir = os.path.join(settings.STATIC_ROOT, 'live_view')
+            if not os.path.exists(live_view_dir):
+                os.makedirs(live_view_dir)
+            
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            live_view_file = f"live_view_{timestamp}.mjpg"
+            live_view_path = os.path.join(live_view_dir, live_view_file)
+            live_view_url = f"{settings.STATIC_URL}live_view/{live_view_file}"
+
+            # Start gphoto2 live view (capture-movie)
+            cmd = ["gphoto2", "--capture-movie", f"--filename={live_view_path}"]
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                preexec_fn=os.setsid  # Create a new process group for easier termination
+            )
+
+            # Store process ID in session for stopping later
+            request.session['live_view_pid'] = os.getpgid(process.pid)
+
+            # Wait briefly to ensure the process starts
+            time.sleep(1)
+            if process.poll() is not None:
+                error_output = process.stderr.read() if process.stderr else "Unknown error"
+                logging.error(f"Live view process failed: {error_output}")
+                return Response({
+                    "success": False,
+                    "msg": f"Failed to start live view: {error_output}",
+                    "data": {}
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+            return Response({
+                "success": True,
+                "msg": "Live view started successfully.",
+                "data": {"live_view_url": live_view_url}
+            }, status=status.HTTP_200_OK)
+
+        except subprocess.CalledProcessError as e:
+            logging.error(f"Error starting live view: {e.stderr}")
+            return Response({
+                "success": False,
+                "msg": f"Failed to start live view: {e.stderr}",
+                "data": {}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception as e:
+            logging.error(f"Unexpected error: {e}")
+            return Response({
+                "success": False,
+                "msg": "An unexpected error occurred.",
+                "data": {"error": str(e)}
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request):
+        """Stop the live view process."""
+        try:
+            pid = request.session.get('live_view_pid')
+            if not pid:
+                return Response({
+                    "success": False,
+                    "msg": "No live view process found.",
+                    "data": {}
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            # Send SIGTERM to the process group
+            os.killpg(pid, signal.SIGTERM)
+            logging.info(f"Live view process {pid} terminated")
+
+            # Clear the session
+            if 'live_view_pid' in request.session:
+                del request.session['live_view_pid']
+
+            return Response({
+                "success": True,
+                "msg": "Live view stopped successfully.",
+                "data": {}
+            }, status=status.HTTP_200_OK)
+
+        except OSError as e:
+            logging.error(f"Error stopping live view: {e}")
+            return Response({
+                "success": False,
+                "msg": f"Failed to stop live view: {str(e)}",
                 "data": {}
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:

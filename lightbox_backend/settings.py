@@ -26,7 +26,7 @@ SECRET_KEY = 'django-insecure-m3x9a&gh@&(2c_40lw2@+epofqsb&23m@@-#dq=1s9n4a#-dq6
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = ['camapp.rs74.net', 'localhost', '127.0.0.1', 'lightbox.local', '192.168.1.211']
+ALLOWED_HOSTS = ['camapp.rs74.net', 'localhost', '127.0.0.1', 'lightbox.local', '192.168.1.211', 'lightbox']
 
 CLIENT_ID = config('CLIENT_ID')
 CLIENT_SECRET = config('CLIENT_SECRET')
@@ -148,8 +148,14 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.0/howto/static-files/
 
+# STATIC_URL = '/static/'
+# STATIC_ROOT = '/home/pi/humza/lightbox_backend/static/'
+
 STATIC_URL = '/static/'
-STATIC_ROOT = '/home/pi/humza/lightbox_backend/static/'
+STATICFILES_DIRS = [
+    BASE_DIR / "static",
+]
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = '/mnt/synology'

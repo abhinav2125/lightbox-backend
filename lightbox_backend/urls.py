@@ -5,7 +5,7 @@ from myapp.views.getCameraInfoView import CameraInfoView
 from myapp.views.lightControlViews import TurnOffAllLights, TurnOnLight, TurnOffLight
 # from myapp.views.cameraSettings import CameraSettingsView
 from myapp.views.camera_config_view import CameraSettingsView, SetCameraConfigView, BatchSetCameraConfigView, CameraControlView, CameraControlViewTest
-from myapp.views.capture_view_test import CaptureBatchImageView as CaptureBatchImageViewTest, CaptureLabelImageView, CaptureSheerImageView
+from myapp.views.capture_view_test import CaptureBatchImageView as CaptureBatchImageViewTest, CaptureLabelImageView, CaptureSheerImageView, ExecuteCameraCommandsView, LiveViewCameraView
 from myapp.views.auth_view import LoginView, OAuth2TokenView
 from myapp.views.capture_view import CaptureImageView, CaptureBatchImageView
 from myapp.views.live_view_view import LiveViewView
@@ -81,14 +81,16 @@ urlpatterns = [
     path('api/v1/get-user-preferences/', GetUserPreferences.as_view(), name='get-user-preferences'),
 
     #TEST URLS
-    path('camera-control/test/', CameraControlViewTest.as_view(), name='camera-control-test'),
+    path('', CameraControlViewTest.as_view(), name='camera-control-test'),
     path('api/v1/capture-batch-test', CaptureBatchImageViewTest.as_view(), name='capture_batch_test'),
     path('api/v1/capture-label-test', CaptureLabelImageView.as_view(), name='capture_label_test'),
     path('api/v1/capture-sheer-test', CaptureSheerImageView.as_view(), name='capture_sheer_test'),
 
     path('api/v1/image-groups/', ImageGroupListView.as_view(), name='image-groups'),
     path('image-groups/', image_groups_page.as_view(), name='image-groups-page'),
-
+    
+    path('api/v1/execute-camera-commands/', ExecuteCameraCommandsView.as_view(), name='execute_camera_commands'),
+    path('api/v1/live-view/', LiveViewCameraView.as_view(), name='live_view'),
 
 
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
