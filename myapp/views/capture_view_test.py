@@ -260,6 +260,20 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
     CAPTURE_DIR = "/capture"
     NAS_IP = "192.168.1.200"
     NFS_SHARE = "volume2/lightbox"
+    
+    def get_next_group_number(self, mount_point):
+        """Find the highest group number from existing files and increment it."""
+        pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
+        existing_files = glob.glob(pattern)
+        max_group = 0
+        for file in existing_files:
+            filename = os.path.basename(file)
+            try:
+                group_num = int(filename.split('_')[0])
+                max_group = max(max_group, group_num)
+            except (ValueError, IndexError):
+                continue
+        return max_group + 1
 
     def get_next_group_number(self, mount_point):
         """Find the highest group number from existing files and increment it."""
