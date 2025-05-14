@@ -15,6 +15,36 @@ function getCSRFToken() {
   return csrftoken;
 }
 
+function stopLiveView(callback) {
+  if (!isLiveViewActive) {
+    if (callback) callback();
+    return;
+  }
+  // Update UI immediately
+  $("#live-view").prop("disabled", true).html('<span class="spinner-border spinner-border-sm"></span> Stopping...');
+  $("#live-view-img").attr("src", "").css("display", "none");
+  $("#live-view-img-placeholder").css("display", "block");
+  $("#stop-live-view").addClass("d-none");
+  isLiveViewActive = false;
+  $("#live-view").html('<span class="btn-label">7</span> Start Live View').prop("disabled", false);
+  showAlert("Live view stopping...", "info");
+  // Send stop request asynchronously
+  $.ajax({
+    url: "/api/v1/stop-live-view/",
+    method: "POST",
+    contentType: "application/json",
+    headers: { "X-CSRFToken": getCSRFToken() },
+    success: function() {
+      // No need to update UI here, already done
+      if (callback) callback();
+    },
+    error: function(xhr) {
+      showAlert(`Error stopping live view: ${xhr.responseText}`, "danger");
+      if (callback) callback();
+    }
+  });
+}
+
 function fetchLightStatus() {
   $.ajax({
     url: '/api/v1/camera-status/light-status/',
@@ -60,7 +90,7 @@ $(document).on("click", ".toggle-light", function() {
     success: function(response) {
       if (response.success) {
         showAlert(response.msg, "success");
-        fetchLightStatus(); // Refresh table
+        fetchLightStatus();
       } else {
         showAlert(response.msg, "danger");
       }
@@ -194,22 +224,24 @@ $(document).on("click", "#capture-batch", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Capturing...');
 
-  $.ajax({
-    url: "/api/v1/capture-batch-test",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({"mount_point": "/mnt/synology"}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
-    },
-    error: function(xhr) {
-      showAlert(`Error capturing batch image: ${xhr.responseText}`, "danger");
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-    }
+  stopLiveView(() => {
+    $.ajax({
+      url: "/api/v1/capture-batch-test",
+      method: "POST",
+      contentType: "application/json",
+      headers: { "X-CSRFToken": getCSRFToken() },
+      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      success: function(response) {
+        $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
+      },
+      error: function(xhr) {
+        showAlert(`Error capturing batch image: ${xhr.responseText}`, "danger");
+      },
+      complete: function() {
+        button.prop("disabled", false);
+        button.html(originalText);
+      }
+    });
   });
 });
 
@@ -227,75 +259,53 @@ $(document).on("click", "#capture-label", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Label...');
 
-  $.ajax({
-    url: "/api/v1/capture-label-test",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({"mount_point": "/mnt/synology"}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
-    },
-    error: function(xhr) {
-      showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-    }
+  stopLiveView(() => {
+    $.ajax({
+      url: "/api/v1/capture-label-test",
+      method: "POST",
+      contentType: "application/json",
+      headers: { "X-CSRFToken": getCSRFToken() },
+      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      success: function(response) {
+        $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
+      },
+      error: function(xhr) {
+        showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
+      },
+      complete: function() {
+        button.prop("disabled", false);
+        button.html(originalText);
+      }
+    });
   });
 });
 
-function captureSheer() {
-  let button = $("#capture-sheer");
+$(document).on("click", "#capture-sheer", function() {
+  let button = $(this);
   button.prop("disabled", true);
   let originalText = button.html();
-  button.html('<span class="spinner-border spinner-border-sm"></span> Capturing sheer...');
+  button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Sheer...');
 
-  $.ajax({
-    url: "/api/v1/capture-sheer-test",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({"mount_point": "/mnt/synology"}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
-    },
-    error: function(xhr) {
-      showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-    }
+  stopLiveView(() => {
+    $.ajax({
+      url: "/api/v1/capture-sheer-test",
+      method: "POST",
+      contentType: "application/json",
+      headers: { "X-CSRFToken": getCSRFToken() },
+      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      success: function(response) {
+        $("#capture-response").html(`<div class="alert alert-info">Capture Sheer Response: ${JSON.stringify(response)}</div>`);
+      },
+      error: function(xhr) {
+        showAlert(`Error capturing sheer image: ${xhr.responseText}`, "danger");
+      },
+      complete: function() {
+        button.prop("disabled", false);
+        button.html(originalText);
+      }
+    });
   });
-}
-
-function captureBatch() {
-  let button = $("#capture-batch");
-  button.prop("disabled", true);
-  let originalText = button.html();
-  button.html('<span class="spinner-border spinner-border-sm"></span> Capturing...');
-
-  $.ajax({
-    url: "/api/v1/capture-batch-test",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({"mount_point": "/mnt/synology"}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
-    },
-    error: function(xhr) {
-      showAlert(`Error capturing batch image: ${xhr.responseText}`, "danger");
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-      enableButtons();
-    }
-  });
-}
+});
 
 function startCountdown(seconds, callback) {
   let countdownDiv = $("#countdown-timer");
@@ -312,120 +322,60 @@ function startCountdown(seconds, callback) {
   }, 1000);
 }
 
-function captureLabel(callback) {
-  let button = $("#capture-label");
-  button.prop("disabled", true);
-  let originalText = button.html();
-  button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Label...');
-
-  $.ajax({
-    url: "/api/v1/capture-label-test",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({"mount_point": "/mnt/synology"}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
-      if (callback) callback();
-    },
-    error: function(xhr) {
-      showAlert(`Error capturing label image: ${xhr.responseText}`, "danger");
-      enableButtons();
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-    }
-  });
-}
-
-$("#capture-label").on("click", function() {
-  captureLabel();
-});
-
-$("#capture-batch").on("click", function() {
-  captureBatch();
-});
-
-$("#capture-sheer").on("click", function() {
-  captureSheer();
-});
-
 $(document).on("click", "#execute-commands", function() {
   let button = $(this);
   button.prop("disabled", true);
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm"></span> Executing...');
 
-  $.ajax({
-    url: "/api/v1/execute-camera-commands/",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    data: JSON.stringify({}),
-    success: function(response) {
-      $("#capture-response").html(`<div class="alert alert-info">Execute Commands Response: ${JSON.stringify(response)}</div>`);
-      showAlert(response.msg, "success");
-    },
-    error: function(xhr) {
-      showAlert(`Error executing camera commands: ${xhr.responseText}`, "danger");
-    },
-    complete: function() {
-      button.prop("disabled", false);
-      button.html(originalText);
-    }
+  stopLiveView(() => {
+    $.ajax({
+      url: "/api/v1/execute-camera-commands/",
+      method: "POST",
+      contentType: "application/json",
+      headers: { "X-CSRFToken": getCSRFToken() },
+      data: JSON.stringify({}),
+      success: function(response) {
+        $("#capture-response").html(`<div class="alert alert-info">Execute Commands Response: ${JSON.stringify(response)}</div>`);
+        showAlert(response.msg, "success");
+      },
+      error: function(xhr) {
+        showAlert(`Error executing camera commands: ${xhr.responseText}`, "danger");
+      },
+      complete: function() {
+        button.prop("disabled", false);
+        button.html(originalText);
+      }
+    });
   });
 });
 
 $(document).on("click", "#live-view", function() {
   let button = $(this);
   if (isLiveViewActive) {
-    // Stop live view
-    button.prop("disabled", true);
-    button.html('<span class="spinner-border spinner-border-sm"></span> Stopping...');
-
-    $.ajax({
-      url: "/api/v1/live-view/",
-      method: "DELETE",
-      headers: { "X-CSRFToken": getCSRFToken() },
-      success: function(response) {
-        isLiveViewActive = false;
-        button.html('<span class="btn-label">7</span> Start Live View');
-        $("#live-view-video").attr("src", "");
-        $("#liveViewModal").modal("hide");
-        showAlert(response.msg, "success");
-      },
-      error: function(xhr) {
-        showAlert(`Error stopping live view: ${xhr.responseText}`, "danger");
-      },
-      complete: function() {
-        button.prop("disabled", false);
-      }
-    });
+    stopLiveView();
   } else {
-    // Start live view
     button.prop("disabled", true);
     button.html('<span class="spinner-border spinner-border-sm"></span> Starting...');
-
-    $.ajax({
-      url: "/api/v1/live-view/",
-      method: "POST",
-      contentType: "application/json",
-      headers: { "X-CSRFToken": getCSRFToken() },
-      data: JSON.stringify({}),
-      success: function(response) {
-        isLiveViewActive = true;
-        button.html('<span class="btn-label">7</span> Stop Live View');
-        $("#live-view-video").attr("src", response.data.live_view_url);
-        $("#liveViewModal").modal("show");
-        showAlert(response.msg, "success");
-      },
-      error: function(xhr) {
-        showAlert(`Error starting live view: ${xhr.responseText}`, "danger");
-      },
-      complete: function() {
-        button.prop("disabled", false);
-      }
+    $("#live-view-img").attr("src", "/api/v1/live-view/").css("display", "inline-block");
+    $("#live-view-img-placeholder").css("display", "none");
+    $("#live-view-img").on("error", function() {
+      showAlert("Failed to start live view: Unable to connect to stream.", "danger");
+      $("#live-view-img").attr("src", "").css("display", "none");
+      $("#live-view-img-placeholder").css("display", "block");
+      isLiveViewActive = false;
+      button.html('<span class="btn-label">7</span> Start Live View');
+      button.prop("disabled", false);
+      $("#stop-live-view").addClass("d-none");
+      $("#live-view-img").off("error load");
+    });
+    $("#live-view-img").on("load", function() {
+      isLiveViewActive = true;
+      button.html('<span class="btn-label">7</span> Stop Live View');
+      $("#stop-live-view").removeClass("d-none");
+      showAlert("Live view started successfully.", "success");
+      button.prop("disabled", false);
+      $("#live-view-img").off("error load");
     });
   }
 });
