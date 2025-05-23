@@ -471,7 +471,7 @@ $(document).ready(function() {
         lightOn = !lightOn;
         button.removeClass(lightOn ? "btn-secondary" : "btn-success")
               .addClass(lightOn ? "btn-success" : "btn-secondary")
-              .html(`<span class="btn-label">5</span> ${lightOn ? "Turn Off" : "Toggle Top Light"}`);
+              .html(`<span class="btn-label">5</span> ${lightOn ? "Turn Off" : "Turn on top light"}`);
         fetchLightStatus();
       },
       error: function(xhr) {

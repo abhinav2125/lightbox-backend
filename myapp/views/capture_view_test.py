@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework import status
 import subprocess
 import os
+import psutil
 from myapp.models import MountedDevice, LightPin
 import time
 from myapp.serializers import LightPinSerializer
@@ -16,14 +17,127 @@ from django.utils.decorators import method_decorator
 import sys
 from datetime import datetime
 import glob
-from django.http import StreamingHttpResponse
-from django.conf import settings
-import signal
 import threading
+import signal
 
-# Global lock for camera access and live view flag
+# Global lock for camera access
 camera_lock = threading.Lock()
-live_view_active = False
+
+# --- Logging Setup ---
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - [%(threadName)s] - %(message)s',
+    handlers=[
+        logging.FileHandler('/tmp/django_camera.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# --- Stream Script Control ---
+PID_FILE = "/tmp/live_view.pid"
+STREAM_SCRIPT_PATH = "/home/pi/humza/lightbox_backend/myapp/liveview.py"  # Update with actual path
+CAMERA_INIT_RETRIES = 3
+CAMERA_INIT_RETRY_DELAY = 2
+
+def stop_stream_script():
+    """Stops the live view streaming script by PID or process name."""
+    try:
+        # Try PID file first
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE, 'r') as f:
+                pid = int(f.read().strip())
+            if psutil.pid_exists(pid):
+                logger.info(f"Sending SIGTERM to stream script with PID {pid}...")
+                process = psutil.Process(pid)
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                    logger.info("Stream script terminated successfully.")
+                except psutil.TimeoutExpired:
+                    logger.warning(f"Stream script (PID {pid}) did not terminate, sending SIGKILL...")
+                    process.kill()
+            else:
+                logger.info(f"Process with PID {pid} not running.")
+            if os.path.exists(PID_FILE):
+                os.remove(PID_FILE)
+                logger.info(f"Removed PID file: {PID_FILE}")
+            return True
+
+        # Fallback: Search for process by name
+        logger.info("PID file not found, searching for live_view_stream.py process...")
+        for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+            try:
+                if 'liveview.py' in ' '.join(proc.info['cmdline']):
+                    pid = proc.info['pid']
+                    logger.info(f"Found stream script with PID {pid}, sending SIGTERM...")
+                    proc.terminate()
+                    proc.wait(timeout=10)
+                    logger.info(f"Stream script (PID {pid}) terminated successfully.")
+                    if os.path.exists(PID_FILE):
+                        os.remove(PID_FILE)
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired) as e:
+                logger.warning(f"Error terminating process {proc.info['pid']}: {e}")
+                if isinstance(e, psutil.TimeoutExpired):
+                    proc.kill()
+                    logger.info(f"Forcibly killed stream script (PID {proc.info['pid']}).")
+        logger.info("No stream script process found.")
+        return True
+    except Exception as e:
+        logger.error(f"Error stopping stream script: {e}", exc_info=True)
+        return False
+
+def start_stream_script():
+    """Starts the live view streaming script."""
+    try:
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE, 'r') as f:
+                pid = int(f.read().strip())
+            if psutil.pid_exists(pid):
+                logger.info(f"Stream script already running with PID {pid}.")
+                return True
+            else:
+                logger.info("Stale PID file found, removing...")
+                os.remove(PID_FILE)
+
+        logger.info("Starting stream script...")
+        process = subprocess.Popen(
+            ["python3", STREAM_SCRIPT_PATH],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True
+        )
+        time.sleep(2)  # Give the script time to start
+        if process.poll() is None:
+            logger.info(f"Stream script started with PID {process.pid}.")
+            return True
+        else:
+            stdout, stderr = process.communicate()
+            logger.error(f"Stream script failed to start: {stderr.decode()}")
+            return False
+    except Exception as e:
+        logger.error(f"Error starting stream script: {e}", exc_info=True)
+        return False
+
+def init_camera_with_retries():
+    """Initializes the camera with retries."""
+    for attempt in range(CAMERA_INIT_RETRIES):
+        try:
+            camera = gp.Camera()
+            camera.init()
+            logger.info("Camera initialized successfully.")
+            return camera
+        except gp.GPhoto2Error as ex:
+            logger.error(f"Camera init attempt {attempt + 1}/{CAMERA_INIT_RETRIES} failed: [{ex.code}] {ex.string}")
+            if attempt < CAMERA_INIT_RETRIES - 1:
+                time.sleep(CAMERA_INIT_RETRY_DELAY)
+        except Exception as e:
+            logger.error(f"Unexpected error during camera init attempt {attempt + 1}: {e}")
+            if attempt < CAMERA_INIT_RETRIES - 1:
+                time.sleep(CAMERA_INIT_RETRY_DELAY)
+    logger.error("Failed to initialize camera after all retries.")
+    return None
 
 class LightAndNfsMixin:
     def turn_on_light(self, pin_number):
@@ -86,6 +200,14 @@ class CaptureImageView(APIView, LightAndNfsMixin):
     def post(self, request):
         with camera_lock:
             try:
+                # Stop the streaming script
+                if not stop_stream_script():
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to stop live view stream.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
                 locale.setlocale(locale.LC_ALL, '')
                 logging.basicConfig(
                     format='%(levelname)s: %(name)s: %(message)s', level=logging.WARNING)
@@ -119,8 +241,13 @@ class CaptureImageView(APIView, LightAndNfsMixin):
                 self.turn_on_light_by_description(image_suffix)
                 self.mount_nfs(mount_point)
 
-                camera = gp.Camera()
-                camera.init()
+                camera = init_camera_with_retries()
+                if not camera:
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to initialize camera.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
                 config_data = request.data.get('config', {})
                 if config_data:
@@ -153,8 +280,18 @@ class CaptureImageView(APIView, LightAndNfsMixin):
                         "data": {}
                     }
 
-                camera.exit()
+                try:
+                    camera.exit()
+                    logger.info("Camera released after capture.")
+                except gp.GPhoto2Error as e:
+                    logger.error(f"Error releasing camera: {e}")
+
                 self.turn_off_all_lights()
+
+                # Restart the streaming script
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream, but capture succeeded.")
+
                 return Response(file_info, status=status.HTTP_200_OK)
             except gp.GPhoto2Error as e:
                 logging.error(f"gPhoto2 error: {e}")
@@ -170,6 +307,10 @@ class CaptureImageView(APIView, LightAndNfsMixin):
                     "msg": "An unexpected error occurred.",
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            finally:
+                # Ensure stream is restarted even on error
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream after error.")
 
     def turn_on_light_by_description(self, description):
         try:
@@ -209,25 +350,33 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
                 continue
         return max_group + 1
 
-    def get_next_group_number(self, mount_point):
-        if not os.path.isdir(mount_point + self.CAPTURE_DIR):
-            raise ValueError(f"Directory {mount_point + self.CAPTURE_DIR} does not exist")
-        pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
-        existing_files = glob.glob(pattern)
-        max_group = 0
-        for file in existing_files:
-            filename = os.path.basename(file)
-            try:
-                group_num = int(filename.split('_')[0])
-                max_group = max(max_group, group_num)
-            except (ValueError, IndexError):
-                continue
-        return max_group + 1
+    # def get_next_group_number(self, mount_point):
+    #     if not os.path.isdir(mount_point + self.CAPTURE_DIR):
+    #         raise ValueError(f"Directory {mount_point + self.CAPTURE_DIR} does not exist")
+    #     pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
+    #     existing_files = glob.glob(pattern)
+    #     max_group = 0
+    #     for file in existing_files:
+    #         filename = os.path.basename(file)
+    #         try:
+    #             group_num = int(filename.split('_')[0])
+    #             max_group = max(max_group, group_num)
+    #         except (ValueError, IndexError):
+    #             continue
+    #     return max_group + 1
 
     def post(self, request):
         with camera_lock:
             captured_images = []
             try:
+                # Stop the streaming script
+                if not stop_stream_script():
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to stop live view stream.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
                 locale.setlocale(locale.LC_ALL, '')
                 mount_point = request.data.get('mount_point')
                 if not mount_point:
@@ -247,8 +396,13 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
                     }, status=status.HTTP_404_NOT_FOUND)
 
                 self.mount_nfs(mount_point)
-                camera = gp.Camera()
-                camera.init()
+                camera = init_camera_with_retries()
+                if not camera:
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to initialize camera.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
                 config = camera.get_config()
                 config_data = request.data.get('config', {})
@@ -320,10 +474,18 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
                     image_count += 1
                     self.turn_off_light(pin.pin_number)
 
-                camera.exit()
+                try:
+                    camera.exit()
+                    logger.info("Camera released after batch capture.")
+                except gp.GPhoto2Error as e:
+                    logger.error(f"Error releasing camera: {e}")
 
                 if 'group_number' in request.session:
                     del request.session['group_number']
+
+                # Restart the streaming script
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream, but capture succeeded.")
 
                 return Response({
                     "success": True,
@@ -345,6 +507,10 @@ class CaptureBatchImageView(APIView, LightAndNfsMixin):
                     "msg": "An unexpected error occurred.",
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            finally:
+                # Ensure stream is restarted even on error
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream after error.")
 
 @method_decorator(csrf_exempt, name='dispatch')
 class CaptureLabelImageView(APIView, LightAndNfsMixin):
@@ -352,9 +518,22 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
     NAS_IP = "192.168.1.200"
     NFS_SHARE = "volume2/lightbox"
 
+    # def get_next_group_number(self, mount_point):
+    #     if not os.path.isdir(mount_point + self.CAPTURE_DIR):
+    #         raise ValueError(f"Directory {mount_point + self.CAPTURE_DIR} does not exist")
+    #     pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
+    #     existing_files = glob.glob(pattern)
+    #     max_group = 0
+    #     for file in existing_files:
+    #         filename = os.path.basename(file)
+    #         try:
+    #             group_num = int(filename.split('_')[0])
+    #             max_group = max(max_group, group_num)
+    #         except (ValueError, IndexError):
+    #             continue
+    #     return max_group + 1
     def get_next_group_number(self, mount_point):
-        if not os.path.isdir(mount_point + self.CAPTURE_DIR):
-            raise ValueError(f"Directory {mount_point + self.CAPTURE_DIR} does not exist")
+        """Find the highest group number from existing files and increment it."""
         pattern = os.path.join(mount_point + self.CAPTURE_DIR, "*_*.arw")
         existing_files = glob.glob(pattern)
         max_group = 0
@@ -370,6 +549,14 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
     def post(self, request):
         with camera_lock:
             try:
+                # Stop the streaming script
+                if not stop_stream_script():
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to stop live view stream.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
                 locale.setlocale(locale.LC_ALL, '')
                 mount_point = request.data.get('mount_point')
                 if not mount_point:
@@ -389,8 +576,13 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
                     }, status=status.HTTP_404_NOT_FOUND)
 
                 self.mount_nfs(mount_point)
-                camera = gp.Camera()
-                camera.init()
+                camera = init_camera_with_retries()
+                if not camera:
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to initialize camera.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
                 self.turn_off_all_lights()
 
@@ -427,9 +619,18 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
                         print("No image event detected, retrying...")
 
                 os.system("gphoto2 --set-config /main/capturesettings/focusmode=0")
-                camera.exit()
+                try:
+                    camera.exit()
+                    logger.info("Camera released after label capture.")
+                except gp.GPhoto2Error as e:
+                    logger.error(f"Error releasing camera: {e}")
 
                 request.session['group_number'] = group_number
+
+                # Restart the streaming script
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream, but capture succeeded.")
+
                 return Response({
                     "success": True,
                     "msg": "Label image captured.",
@@ -450,6 +651,10 @@ class CaptureLabelImageView(APIView, LightAndNfsMixin):
                     "msg": "An unexpected error occurred.",
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            finally:
+                # Ensure stream is restarted even on error
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream after error.")
 
 @method_decorator(csrf_exempt, name='dispatch')
 class CaptureSheerImageView(APIView, LightAndNfsMixin):
@@ -460,6 +665,14 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
     def post(self, request):
         with camera_lock:
             try:
+                # Stop the streaming script
+                if not stop_stream_script():
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to stop live view stream.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
                 locale.setlocale(locale.LC_ALL, '')
                 mount_point = request.data.get('mount_point')
                 if not mount_point:
@@ -479,8 +692,13 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
                     }, status=status.HTTP_404_NOT_FOUND)
 
                 self.mount_nfs(mount_point)
-                camera = gp.Camera()
-                camera.init()
+                camera = init_camera_with_retries()
+                if not camera:
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to initialize camera.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
                 config = camera.get_config()
                 config_data = request.data.get('config', {})
@@ -506,7 +724,15 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
                         print("No image event detected, retrying...")
 
                 os.system("gphoto2 --set-config /main/capturesettings/focusmode=0")
-                camera.exit()
+                try:
+                    camera.exit()
+                    logger.info("Camera released after sheer capture.")
+                except gp.GPhoto2Error as e:
+                    logger.error(f"Error releasing camera: {e}")
+
+                # Restart the streaming script
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream, but capture succeeded.")
 
                 return Response({
                     "success": True,
@@ -528,12 +754,24 @@ class CaptureSheerImageView(APIView, LightAndNfsMixin):
                     "msg": "An unexpected error occurred.",
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            finally:
+                # Ensure stream is restarted even on error
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream after error.")
 
 @method_decorator(csrf_exempt, name='dispatch')
 class ExecuteCameraCommandsView(APIView):
     def post(self, request):
         with camera_lock:
             try:
+                # Stop the streaming script
+                if not stop_stream_script():
+                    return Response({
+                        "success": False,
+                        "msg": "Failed to stop live view stream.",
+                        "data": {}
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
                 logging.info("Executing gphoto2 camera commands")
                 commands = [
                     ["gphoto2", "--set-config", "/main/actions/autofocus=1"],
@@ -543,6 +781,11 @@ class ExecuteCameraCommandsView(APIView):
                 for cmd in commands:
                     result = subprocess.run(cmd, capture_output=True, text=True, check=True)
                     logging.info(f"Executed command: {' '.join(cmd)}, Output: {result.stdout}")
+
+                # Restart the streaming script
+                if not start_stream_script():
+                    logger.warning("Failed to restart live view stream, but command execution succeeded.")
+
                 return Response({
                     "success": True,
                     "msg": "Camera commands executed successfully.",
@@ -563,6 +806,8 @@ class ExecuteCameraCommandsView(APIView):
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+# Commented out previous LiveViewView implementation
+"""
 @method_decorator(csrf_exempt, name='dispatch')
 class LiveViewView(APIView):
     def __init__(self):
@@ -601,18 +846,17 @@ class LiveViewView(APIView):
                     global live_view_active
                     try:
                         while live_view_active:
+                            start_time = time.time()
                             try:
                                 camera_file = gp.check_result(gp.gp_camera_capture_preview(self.camera))
                                 file_data = gp.check_result(gp.gp_file_get_data_and_size(camera_file))
                                 yield (b'--frame\r\n'
                                        b'Content-Type: image/jpeg\r\n\r\n' + file_data + b'\r\n\r\n')
+                                logging.debug(f"Frame generated in {time.time() - start_time:.3f} seconds")
                             except gp.GPhoto2Error as e:
                                 logging.error(f"Error capturing live view frame: {e}")
                                 yield (b'--frame\r\n'
                                        b'Content-Type: text/plain\r\n\r\n' + bytes(str(e), 'utf-8') + b'\r\n\r\n')
-                            # Minimize sleep to allow quick exit
-                            if live_view_active:
-                                time.sleep(0.01)
                     finally:
                         if self.camera:
                             gp.check_result(gp.gp_camera_exit(self.camera))
@@ -620,7 +864,12 @@ class LiveViewView(APIView):
                             live_view_active = False
                             logging.debug("Camera released.")
 
-                return StreamingHttpResponse(generate(), content_type="multipart/x-mixed-replace; boundary=frame")
+                response = StreamingHttpResponse(generate(), content_type="multipart/x-mixed-replace; boundary=frame")
+                response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+                response['Pragma'] = 'no-cache'
+                response['Expires'] = '0'
+                response['Transfer-Encoding'] = 'chunked'
+                return response
             except gp.GPhoto2Error as e:
                 logging.error(f"gPhoto2 error: {e}")
                 if self.camera:
@@ -635,6 +884,253 @@ class LiveViewView(APIView):
                     self.camera = None
                 live_view_active = False
                 return Response({'error': 'An unexpected error occurred.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+"""
+"""
+@method_decorator(csrf_exempt, name='dispatch')
+class LiveViewView(APIView):
+    # Class variables to persist across requests
+    camera = None
+    httpd = None
+    http_thread = None
+    capture_thread = None
+
+    def get_ip_address(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.1)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            return ip
+        except Exception:
+            logger.warning("Could not determine local IP address, using 127.0.0.1")
+            return "127.0.0.1"
+
+    class MJPGHandler(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            global latest_frame_bytes, live_view_active
+            parsed_path = urlparse(self.path)
+
+            if parsed_path.path == '/api/v1/live-view/':
+                self.send_response(200)
+                self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=--jpgboundary')
+                self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0')
+                self.send_header('Connection', 'close')
+                self.send_header('Pragma', 'no-cache')
+                self.end_headers()
+                try:
+                    while live_view_active and not shutdown_event.is_set():
+                        with frame_lock:
+                            frame_to_send = latest_frame_bytes
+
+                        if frame_to_send:
+                            self.wfile.write(b"--jpgboundary\r\n")
+                            self.send_header('Content-Type', 'image/jpeg')
+                            self.send_header('Content-Length', str(len(frame_to_send)))
+                            self.end_headers()
+                            self.wfile.write(frame_to_send)
+                            self.wfile.write(b'\r\n')
+                            self.wfile.flush()
+                        else:
+                            time.sleep(0.01)
+
+                        if self.wfile.closed:
+                            break
+
+                except (BrokenPipeError, ConnectionResetError):
+                    logger.info(f"Client {self.client_address} disconnected.")
+                except Exception as e:
+                    logger.error(f"Error in MJPEG stream handler: {e}", exc_info=True)
+                finally:
+                    logger.info(f"MJPEG stream ended for client {self.client_address}.")
+
+            else:
+                self.send_error(404, "File not found")
+
+    def init_camera(self):
+        global camera
+        with camera_lock:
+            while not shutdown_event.is_set():
+                try:
+                    logger.info("Attempting to initialize camera...")
+                    camera_list = list(gp.Camera.autodetect())
+                    if not camera_list:
+                        logger.warning(f"No camera detected. Retrying in {CAMERA_INIT_RETRY_DELAY}s...")
+                        time.sleep(CAMERA_INIT_RETRY_DELAY)
+                        continue
+
+                    port = camera_list[0][1]
+                    addr = camera_list[0][0]
+                    logger.info(f"Found camera: {addr} on port {port}")
+
+                    camera = gp.Camera()
+                    port_info_list = gp.PortInfoList()
+                    port_info_list.load()
+                    idx = port_info_list.lookup_path(port)
+                    camera.set_port_info(port_info_list[idx])
+                    camera.init()
+                    logger.info("Camera initialized successfully.")
+                    return True
+                except gp.GPhoto2Error as ex:
+                    logger.error(f"GPhoto2Error during camera init: [{ex.code}] {ex.string}. Retrying in {CAMERA_INIT_RETRY_DELAY}s...")
+                    if camera:
+                        try:
+                            camera.exit()
+                        except gp.GPhoto2Error:
+                            pass
+                        camera = None
+                    time.sleep(CAMERA_INIT_RETRY_DELAY)
+                except Exception as e:
+                    logger.error(f"Unexpected error during camera init: {e}. Retrying in {CAMERA_INIT_RETRY_DELAY}s...", exc_info=True)
+                    if camera:
+                        try:
+                            camera.exit()
+                        except gp.GPhoto2Error:
+                            pass
+                        camera = None
+                    time.sleep(CAMERA_INIT_RETRY_DELAY)
+            return False
+
+    def capture_and_process_one_frame(self):
+        global camera
+        with camera_lock:
+            if not camera:
+                logger.warning("Camera not available for frame capture.")
+                return None
+
+            try:
+                file_path = camera.capture_preview()
+                camera_file = file_path
+                file_data = camera_file.get_data_and_size()
+                img_bytes_raw = bytes(file_data)
+
+                img = Image.open(BytesIO(img_bytes_raw))
+                if img.size != (WIDTH, HEIGHT) or img.format != 'JPEG':
+                    img = img.convert('RGB')
+                    img = img.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+                    byte_io = BytesIO()
+                    img.save(byte_io, format='JPEG', quality=JPEG_QUALITY)
+                    return byte_io.getvalue()
+                else:
+                    return img_bytes_raw
+
+            except gp.GPhoto2Error as ex:
+                logger.error(f"GPhoto2Error capturing frame: [{ex.code}] {ex.string}")
+                if ex.code in [gp.GP_ERROR_IO, gp.GP_ERROR_CAMERA_ERROR, gp.GP_ERROR_CORRUPTED_DATA, gp.GP_ERROR_TIMEOUT]:
+                    logger.error("Serious camera error. Attempting to re-initialize camera.")
+                    if camera:
+                        try:
+                            camera.exit()
+                        except gp.GPhoto2Error:
+                            pass
+                        camera = None
+                    self.init_camera()
+                return None
+            except Exception as ex:
+                logger.error(f"Unexpected error processing frame: {ex}", exc_info=True)
+                return None
+
+    def capture_frames_continuously(self):
+        global latest_frame_bytes, camera
+        while not camera and not shutdown_event.is_set():
+            logger.info("Waiting for camera to be initialized...")
+            time.sleep(1)
+        if shutdown_event.is_set():
+            return
+
+        logger.info("Starting continuous frame capture.")
+        last_capture_time = time.monotonic()
+
+        while live_view_active and not shutdown_event.is_set():
+            if not camera:
+                logger.warning("Camera not initialized. Attempting re-initialization...")
+                if not self.init_camera():
+                    time.sleep(CAMERA_INIT_RETRY_DELAY)
+                    continue
+
+            jpeg_frame_data = self.capture_and_process_one_frame()
+
+            if jpeg_frame_data:
+                with frame_lock:
+                    latest_frame_bytes = jpeg_frame_data
+                logger.info(f"Frame captured in {time.monotonic() - last_capture_time:.3f}s")
+            else:
+                time.sleep(FRAME_CAPTURE_RETRY_DELAY)
+
+            current_time = time.monotonic()
+            elapsed_time = current_time - last_capture_time
+            wait_time = (1.0 / FPS) - elapsed_time
+            if wait_time > 0:
+                time.sleep(wait_time)
+            last_capture_time = time.monotonic()
+
+        logger.info("Frame capture thread stopped.")
+
+    def start_http_server(self):
+        global httpd
+        class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        server_address = ('', HTTP_PORT)
+        httpd = ThreadingTCPServer(server_address, self.MJPGHandler)
+        ip_address = self.get_ip_address()
+        logger.info(f"Serving MJPEG stream at http://{ip_address}:{HTTP_PORT}/api/v1/live-view/")
+
+        try:
+            httpd.serve_forever()
+        except Exception as e:
+            if not shutdown_event.is_set():
+                logger.error(f"HTTP server error: {e}", exc_info=True)
+        finally:
+            logger.info("HTTP server has shut down.")
+
+    def get(self, request):
+        global live_view_active, camera
+        with camera_lock:
+            try:
+                if not live_view_active:
+                    live_view_active = True
+                    if not camera:
+                        if not self.init_camera():
+                            return Response({'error': 'Failed to initialize camera'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                    if not self.http_thread or not self.http_thread.is_alive():
+                        self.http_thread = threading.Thread(target=self.start_http_server, name="HTTPServerThread", daemon=True)
+                        self.http_thread.start()
+                    if not self.capture_thread or not self.capture_thread.is_alive():
+                        self.capture_thread = threading.Thread(target=self.capture_frames_continuously, name="FrameCaptureThread", daemon=True)
+                        self.capture_thread.start()
+                    return Response({'success': True, 'msg': 'Live view started'}, status=status.HTTP_200_OK)
+                else:
+                    return Response({'success': True, 'msg': 'Live view already running'}, status=status.HTTP_200_OK)
+            except Exception as e:
+                logger.error(f"Unexpected error: {e}")
+                live_view_active = False
+                return Response({'error': 'An unexpected error occurred.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def finalize(self):
+        global camera, httpd, live_view_active
+        shutdown_event.set()
+        if self.capture_thread and self.capture_thread.is_alive():
+            logger.info("Waiting for frame capture thread to finish...")
+            self.capture_thread.join(timeout=5)
+        if httpd:
+            logger.info("Shutting down HTTP server...")
+            httpd.shutdown()
+            httpd.server_close()
+            httpd = None
+        if self.http_thread and self.http_thread.is_alive():
+            logger.info("Waiting for HTTP server thread to finish...")
+            self.http_thread.join(timeout=5)
+        if camera:
+            logger.info("Releasing camera...")
+            try:
+                camera.exit()
+            except gp.GPhoto2Error:
+                pass
+            camera = None
+        live_view_active = False
+        logger.info("Live view resources cleaned up.")
 
 @method_decorator(csrf_exempt, name='dispatch')
 class StopLiveViewView(APIView):
@@ -643,19 +1139,20 @@ class StopLiveViewView(APIView):
         with camera_lock:
             try:
                 live_view_active = False
+                LiveViewView().finalize()
                 return Response({
                     "success": True,
                     "msg": "Live view stopped.",
                     "data": {}
                 }, status=status.HTTP_200_OK)
             except Exception as e:
-                logging.error(f"Error stopping live view: {e}")
+                logger.error(f"Error stopping live view: {e}")
                 return Response({
                     "success": False,
                     "msg": "An unexpected error occurred.",
                     "data": {"error": str(e)}
                 }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
+"""
 # @method_decorator(csrf_exempt, name='dispatch')
 # class HLSLiveViewView(APIView):
 #     """Manage GStreamer HLS live view streaming."""

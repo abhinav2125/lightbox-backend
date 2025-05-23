@@ -5,7 +5,8 @@ from myapp.views.getCameraInfoView import CameraInfoView
 from myapp.views.lightControlViews import TurnOffAllLights, TurnOnLight, TurnOffLight
 # from myapp.views.cameraSettings import CameraSettingsView
 from myapp.views.camera_config_view import CameraSettingsView, SetCameraConfigView, BatchSetCameraConfigView, CameraControlView, CameraControlViewTest
-from myapp.views.capture_view_test import CaptureBatchImageView as CaptureBatchImageViewTest, CaptureLabelImageView, CaptureSheerImageView, ExecuteCameraCommandsView, LiveViewView, StopLiveViewView
+from myapp.views.capture_view_test import CaptureBatchImageView as CaptureBatchImageViewTest, CaptureLabelImageView, CaptureSheerImageView, ExecuteCameraCommandsView
+# , LiveViewView, StopLiveViewView
 #, HLSLiveViewView
 #, GStreamerLiveViewView
 from myapp.views.auth_view import LoginView, OAuth2TokenView
@@ -92,8 +93,8 @@ urlpatterns = [
     path('image-groups/', image_groups_page.as_view(), name='image-groups-page'),
     
     path('api/v1/execute-camera-commands/', ExecuteCameraCommandsView.as_view(), name='execute_camera_commands'),
-    path('api/v1/live-view/', LiveViewView.as_view(), name='live_view'),
-    path('api/v1/stop-live-view/', StopLiveViewView.as_view(), name='stop_live_view'),
+    # path('api/v1/live-view/', LiveViewView.as_view(), name='live_view'),
+    # path('api/v1/stop-live-view/', StopLiveViewView.as_view(), name='stop_live_view'),
     
     # path('api/v1/gstreamer-live-view/', GStreamerLiveViewView.as_view(), name='gstreamer_live_view'),
     # path('api/v1/hls-live-view/', HLSLiveViewView.as_view(), name='hls_live_view'), 

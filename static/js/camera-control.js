@@ -1,5 +1,10 @@
 let originalConfigs = {};
 let isLiveViewActive = false;
+let lastFrameTime = 0;
+let lastAlertTime = 0;
+const DSLR_STREAM_URL = "http://192.168.1.211:8080/stream.mjpg";
+const WEBCAM_STREAM_URL = "http://192.168.1.211:8081/?action=stream";
+let topLightId = null; // Store the ID of the top light (pin 24)
 
 function showAlert(message, type) {
   $("#alert-container").html(`<div class="alert alert-${type}">${message}</div>`);
@@ -15,35 +20,67 @@ function getCSRFToken() {
   return csrftoken;
 }
 
+function startLiveView(url = DSLR_STREAM_URL, retries = 3) {
+  if (isLiveViewActive || retries <= 0) return;
+  $("#live-view-img").attr("src", url).css("display", "inline-block");
+  $("#live-view-img-placeholder").css("display", "none");
+  lastFrameTime = Date.now();
+  $("#live-view-img").on("error", function() {
+    showAlert(`Failed to start live view at ${url}, ${retries} retries left...`, "warning");
+    $("#live-view-img").attr("src", "").css("display", "none");
+    $("#live-view-img-placeholder").css("display", "block");
+    isLiveViewActive = false;
+    setTimeout(() => startLiveView(url, retries - 1), 2000);
+    $("#live-view-img").off("error load");
+  });
+  $("#live-view-img").on("load", function() {
+    isLiveViewActive = true;
+    showAlert("Live view started successfully.", "success");
+    monitorLiveView();
+    $("#live-view-img").off("error load");
+  });
+}
+
 function stopLiveView(callback) {
   if (!isLiveViewActive) {
     if (callback) callback();
     return;
   }
-  // Update UI immediately
-  $("#live-view").prop("disabled", true).html('<span class="spinner-border spinner-border-sm"></span> Stopping...');
   $("#live-view-img").attr("src", "").css("display", "none");
   $("#live-view-img-placeholder").css("display", "block");
-  $("#stop-live-view").addClass("d-none");
   isLiveViewActive = false;
-  $("#live-view").html('<span class="btn-label">7</span> Start Live View').prop("disabled", false);
-  showAlert("Live view stopping...", "info");
-  // Send stop request asynchronously
-  $.ajax({
-    url: "/api/v1/stop-live-view/",
-    method: "POST",
-    contentType: "application/json",
-    headers: { "X-CSRFToken": getCSRFToken() },
-    success: function() {
-      // No need to update UI here, already done
-      if (callback) callback();
-    },
-    error: function(xhr) {
-      showAlert(`Error stopping live view: ${xhr.responseText}`, "danger");
-      if (callback) callback();
+  showAlert("Live view stopped.", "info");
+  setTimeout(() => callback && callback(), 1000);
+}
+
+function monitorLiveView() {
+  const checkInterval = setInterval(() => {
+    if (!isLiveViewActive) {
+      clearInterval(checkInterval);
+      return;
     }
+    const currentTime = Date.now();
+    if (currentTime - lastFrameTime > 10000 && currentTime - lastAlertTime > 30000) {
+      showAlert("Live view stream is lagging. Please check connection or restart.", "warning");
+      lastAlertTime = currentTime;
+    }
+  }, 1000);
+  $("#live-view-img").on("load", () => {
+    lastFrameTime = Date.now();
   });
 }
+
+$("#cameraSwitch").on("change", function() {
+  stopLiveView(() => {
+    if ($(this).is(":checked")) {
+      $("#switchLabel").text("DSLR Live View");
+      startLiveView(DSLR_STREAM_URL);
+    } else {
+      $("#switchLabel").text("Webcam Live View");
+      startLiveView(WEBCAM_STREAM_URL);
+    }
+  });
+});
 
 function fetchLightStatus() {
   $.ajax({
@@ -64,13 +101,44 @@ function fetchLightStatus() {
               </td>
             </tr>
           `);
+          // Update top light button if this is pin 24
+          if (light.pin_number === 24) {
+            topLightId = light.id;
+            const button = $("#toggle-top-light");
+            console.log(`Updating top light button: pin=24, is_on=${light.is_on}, class=${light.is_on ? 'btn-danger' : 'btn-success'}`);
+            button.removeClass('btn-success btn-danger btn-secondary')
+                  .addClass(light.is_on ? 'btn-danger' : 'btn-success')
+                  .attr('data-action', light.is_on ? 'off' : 'on')
+                  .attr('data-id', light.id)
+                  .html(`<span class="btn-label">5</span> ${light.is_on ? 'Turn Off' : 'Turn on top light'}`)
+                  .prop('disabled', false);
+          }
         });
+        // If pin 24 is not found, disable the top light button
+        if (!response.data.some(light => light.pin_number === 24)) {
+          console.log("Top light (pin 24) not found in response");
+          $("#toggle-top-light").prop('disabled', true)
+                               .removeClass('btn-success btn-danger')
+                               .addClass('btn-secondary')
+                               .html('<span class="btn-label">5</span> Top light unavailable');
+          showAlert("Top light (pin 24) not found in light status", "warning");
+        }
       } else {
+        console.log("Light status API failed:", response.msg);
         showAlert(response.msg, "danger");
+        $("#toggle-top-light").prop('disabled', true)
+                             .removeClass('btn-success btn-danger')
+                             .addClass('btn-secondary')
+                             .html('<span class="btn-label">5</span> Top light unavailable');
       }
     },
-    error: function() {
+    error: function(xhr) {
+      console.log("Error fetching light status:", xhr.responseText);
       showAlert("Failed to fetch light status", "danger");
+      $("#toggle-top-light").prop('disabled', true)
+                           .removeClass('btn-success btn-danger')
+                           .addClass('btn-secondary')
+                           .html('<span class="btn-label">5</span> Top light unavailable');
     }
   });
 }
@@ -224,13 +292,14 @@ $(document).on("click", "#capture-batch", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Capturing...');
 
-  stopLiveView(() => {
+  const isWebcam = !$("#cameraSwitch").is(":checked");
+  const callback = () => {
     $.ajax({
       url: "/api/v1/capture-batch-test",
       method: "POST",
       contentType: "application/json",
       headers: { "X-CSRFToken": getCSRFToken() },
-      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      data: JSON.stringify({"mount_point": "/mnt/synology", "is_webcam": isWebcam}),
       success: function(response) {
         $("#capture-response").html(`<div class="alert alert-info">Capture Response: ${JSON.stringify(response)}</div>`);
       },
@@ -240,9 +309,17 @@ $(document).on("click", "#capture-batch", function() {
       complete: function() {
         button.prop("disabled", false);
         button.html(originalText);
+        const currentUrl = $("#cameraSwitch").is(":checked") ? DSLR_STREAM_URL : WEBCAM_STREAM_URL;
+        if (!isWebcam) startLiveView(currentUrl);
       }
     });
-  });
+  };
+
+  if (isWebcam) {
+    callback();
+  } else {
+    stopLiveView(callback);
+  }
 });
 
 function disableButtons() {
@@ -259,13 +336,14 @@ $(document).on("click", "#capture-label", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Label...');
 
-  stopLiveView(() => {
+  const isWebcam = !$("#cameraSwitch").is(":checked");
+  const callback = () => {
     $.ajax({
       url: "/api/v1/capture-label-test",
       method: "POST",
       contentType: "application/json",
       headers: { "X-CSRFToken": getCSRFToken() },
-      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      data: JSON.stringify({"mount_point": "/mnt/synology", "is_webcam": isWebcam}),
       success: function(response) {
         $("#capture-response").html(`<div class="alert alert-info">Capture Label Response: ${JSON.stringify(response)}</div>`);
       },
@@ -275,9 +353,17 @@ $(document).on("click", "#capture-label", function() {
       complete: function() {
         button.prop("disabled", false);
         button.html(originalText);
+        const currentUrl = $("#cameraSwitch").is(":checked") ? DSLR_STREAM_URL : WEBCAM_STREAM_URL;
+        if (!isWebcam) startLiveView(currentUrl);
       }
     });
-  });
+  };
+
+  if (isWebcam) {
+    callback();
+  } else {
+    stopLiveView(callback);
+  }
 });
 
 $(document).on("click", "#capture-sheer", function() {
@@ -286,13 +372,14 @@ $(document).on("click", "#capture-sheer", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm"></span> Capturing Sheer...');
 
-  stopLiveView(() => {
+  const isWebcam = !$("#cameraSwitch").is(":checked");
+  const callback = () => {
     $.ajax({
       url: "/api/v1/capture-sheer-test",
       method: "POST",
       contentType: "application/json",
       headers: { "X-CSRFToken": getCSRFToken() },
-      data: JSON.stringify({"mount_point": "/mnt/synology"}),
+      data: JSON.stringify({"mount_point": "/mnt/synology", "is_webcam": isWebcam}),
       success: function(response) {
         $("#capture-response").html(`<div class="alert alert-info">Capture Sheer Response: ${JSON.stringify(response)}</div>`);
       },
@@ -302,9 +389,17 @@ $(document).on("click", "#capture-sheer", function() {
       complete: function() {
         button.prop("disabled", false);
         button.html(originalText);
+        const currentUrl = $("#cameraSwitch").is(":checked") ? DSLR_STREAM_URL : WEBCAM_STREAM_URL;
+        if (!isWebcam) startLiveView(currentUrl);
       }
     });
-  });
+  };
+
+  if (isWebcam) {
+    callback();
+  } else {
+    stopLiveView(callback);
+  }
 });
 
 function startCountdown(seconds, callback) {
@@ -328,13 +423,14 @@ $(document).on("click", "#execute-commands", function() {
   let originalText = button.html();
   button.html('<span class="spinner-border spinner-border-sm"></span> Executing...');
 
-  stopLiveView(() => {
+  const isWebcam = !$("#cameraSwitch").is(":checked");
+  const callback = () => {
     $.ajax({
       url: "/api/v1/execute-camera-commands/",
       method: "POST",
       contentType: "application/json",
       headers: { "X-CSRFToken": getCSRFToken() },
-      data: JSON.stringify({}),
+      data: JSON.stringify({"is_webcam": isWebcam}),
       success: function(response) {
         $("#capture-response").html(`<div class="alert alert-info">Execute Commands Response: ${JSON.stringify(response)}</div>`);
         showAlert(response.msg, "success");
@@ -345,44 +441,16 @@ $(document).on("click", "#execute-commands", function() {
       complete: function() {
         button.prop("disabled", false);
         button.html(originalText);
+        const currentUrl = $("#cameraSwitch").is(":checked") ? DSLR_STREAM_URL : WEBCAM_STREAM_URL;
+        if (!isWebcam) startLiveView(currentUrl);
       }
     });
-  });
-});
+  };
 
-$(document).on("click", "#live-view", function() {
-  let button = $(this);
-  if (isLiveViewActive) {
-    stopLiveView();
+  if (isWebcam) {
+    callback();
   } else {
-    button.prop("disabled", true);
-    button.html('<span class="spinner-border spinner-border-sm"></span> Starting...');
-    $("#live-view-img").attr("src", "/api/v1/live-view/").css("display", "inline-block");
-    $("#live-view-img-placeholder").css("display", "none");
-    $("#live-view-img").on("error", function() {
-      showAlert("Failed to start live view: Unable to connect to stream.", "danger");
-      $("#live-view-img").attr("src", "").css("display", "none");
-      $("#live-view-img-placeholder").css("display", "block");
-      isLiveViewActive = false;
-      button.html('<span class="btn-label">7</span> Start Live View');
-      button.prop("disabled", false);
-      $("#stop-live-view").addClass("d-none");
-      $("#live-view-img").off("error load");
-    });
-    $("#live-view-img").on("load", function() {
-      isLiveViewActive = true;
-      button.html('<span class="btn-label">7</span> Stop Live View');
-      $("#stop-live-view").removeClass("d-none");
-      showAlert("Live view started successfully.", "success");
-      button.prop("disabled", false);
-      $("#live-view-img").off("error load");
-    });
-  }
-});
-
-$(document).on("click", "#stop-live-view", function() {
-  if (isLiveViewActive) {
-    $("#live-view").trigger("click");
+    stopLiveView(callback);
   }
 });
 
@@ -391,44 +459,47 @@ $(document).keydown(function(event) {
     $("#capture-label").trigger("click");
   } else if (event.which === 50) { // Key "2"
     $("#capture-batch").trigger("click");
-  } else if (event.which === 51) { // Key "3"
-    $("#capture-sheer").trigger("click");
   } else if (event.which === 52) { // Key "4"
+    $("#capture-sheer").trigger("click");
+  } else if (event.which === 53) { // Key "5"
     $("#toggle-top-light").trigger("click");
   } else if (event.which === 54) { // Key "6"
     $("#execute-commands").trigger("click");
-  } else if (event.which === 55) { // Key "7"
-    $("#live-view").trigger("click");
   }
 });
 
 $(document).ready(function() {
-  let lightOn = false;
-
   function toggleTopLight() {
-    let button = $("#toggle-top-light");
-    let action = lightOn ? "off" : "on";
-    let url = `/api/v1/camera-status/lights/${action}/27/`;
+    const button = $("#toggle-top-light");
+    const lightId = button.data("id");
+    const action = button.data("action");
+    if (!lightId || !action) {
+      showAlert("Top light is not available", "danger");
+      return;
+    }
 
     button.prop("disabled", true);
+    const originalText = button.html();
     button.html('<span class="spinner-border spinner-border-sm"></span> Processing...');
 
     $.ajax({
-      url: url,
+      url: `/api/v1/camera-status/lights/${action}/${lightId}/`,
       method: "POST",
       headers: { "X-CSRFToken": getCSRFToken() },
-      success: function() {
-        lightOn = !lightOn;
-        button.removeClass(lightOn ? "btn-secondary" : "btn-success")
-              .addClass(lightOn ? "btn-success" : "btn-secondary")
-              .html(`<span class="btn-label">5</span> ${lightOn ? "Turn Off" : "Toggle Top Light"}`);
-        fetchLightStatus();
+      success: function(response) {
+        if (response.success) {
+          showAlert(response.msg, "success");
+          fetchLightStatus();
+        } else {
+          showAlert(response.msg, "danger");
+        }
       },
       error: function(xhr) {
         showAlert(`Error toggling light: ${xhr.responseText}`, "danger");
       },
       complete: function() {
         button.prop("disabled", false);
+        fetchLightStatus(); // Ensure button state is refreshed even if toggle fails
       }
     });
   }
@@ -436,7 +507,7 @@ $(document).ready(function() {
   $("#toggle-top-light").click(toggleTopLight);
 
   $(document).keydown(function(event) {
-    if (event.which === 52) { // Key "4"
+    if (event.which === 53) { // Key "5"
       toggleTopLight();
     }
   });
@@ -468,14 +539,17 @@ $(document).ready(function() {
             }
           });
         }
+        startLiveView();
       },
       error: function() {
         console.error("Failed to fetch camera settings");
+        showAlert("Failed to fetch camera settings", "danger");
+        startLiveView();
       }
     });
   }
 
-  fetchCameraSettings();
+  //fetchCameraSettings();
 //   setInterval(fetchCameraSettings, 2000);
   fetchLightStatus(); // Initial light status fetch
 });
