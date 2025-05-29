@@ -20,7 +20,7 @@ function getCSRFToken() {
   return csrftoken;
 }
 
-function startLiveView(url = DSLR_STREAM_URL, retries = 3) {
+function startLiveView(url = WEBCAM_STREAM_URL, retries = 3) {
   if (isLiveViewActive || retries <= 0) return;
   $("#live-view-img").attr("src", url).css("display", "inline-block");
   $("#live-view-img-placeholder").css("display", "none");
@@ -103,6 +103,7 @@ function fetchLightStatus() {
           `);
           // Update top light button if this is pin 24
           if (light.pin_number === 24) {
+            console.log(response);
             topLightId = light.id;
             const button = $("#toggle-top-light");
             console.log(`Updating top light button: pin=24, is_on=${light.is_on}, class=${light.is_on ? 'btn-danger' : 'btn-success'}`);
@@ -469,40 +470,158 @@ $(document).keydown(function(event) {
 });
 
 $(document).ready(function() {
+  let inactivityTimeout;
+  const INACTIVITY_LIMIT = 300000; // 5 minutes in milliseconds
+
+  startLiveView(WEBCAM_STREAM_URL);
+  $("#switchLabel").text("Webcam Live View");
+  $("#cameraSwitch").prop("checked", false);
+
+  function resetInactivityTimer() {
+    console.log("User activity detected");
+    clearTimeout(inactivityTimeout);
+    sendActivityPing(); // ✅ log activity to backend
+    inactivityTimeout = setTimeout(turnOffAllLights, INACTIVITY_LIMIT);
+  }
+  
+let lastActivitySent = 0;
+function sendActivityPing() {
+  const now = Date.now();
+  if (now - lastActivitySent < 10000) return; // limit to 1 ping per 10s
+  lastActivitySent = now;
+
+  $.ajax({
+    url: "/api/v1/user-activity/",
+    method: "POST",
+    headers: {
+      "X-CSRFToken": getCSRFToken()
+    }
+  });
+}
+
+  // Function to send request to turn off all lights
+  function turnOffAllLights() {
+    console.log("TURNING OFF ALL LIGHTS");
+    $.ajax({
+      url: '/api/v1/camera-status/lights/off-all/',
+      method: 'POST',
+      headers: { 'X-CSRFToken': getCSRFToken() },
+      success: function(response) {
+        if (response.success) {
+          showAlert('All lights turned off due to inactivity.', 'info');
+          fetchLightStatus(); // Refresh light status to reflect changes
+        } else {
+          showAlert('Failed to turn off all lights: ' + response.msg, 'danger');
+        }
+      },
+      error: function(xhr) {
+        showAlert('Error turning off all lights: ' + xhr.responseText, 'danger');
+      }
+    });
+  }
+
+  // Event listeners for user activity
+  $(document).on('click keydown', resetInactivityTimer);
+
+  // Initial call to start the timer
+  resetInactivityTimer();
+
+  // function toggleTopLight() {
+  //   const button = $("#toggle-top-light");
+  //   const lightId = button.data("id");
+  //   const action = button.data("action");
+  //   if (!lightId || !action) {
+  //     showAlert("Top light is not available", "danger");
+  //     return;
+  //   }
+
+  //   button.prop("disabled", true);
+  //   const originalText = button.html();
+  //   button.html('<span class="spinner-border spinner-border-sm"></span> Processing...');
+
+  //   $.ajax({
+  //     url: `/api/v1/camera-status/lights/${action}/${lightId}/`,
+  //     method: "POST",
+  //     headers: { "X-CSRFToken": getCSRFToken() },
+  //     success: function(response) {
+  //       if (response.success) {
+  //         showAlert(response.msg, "success");
+  //         fetchLightStatus();
+  //       } else {
+  //         showAlert(response.msg, "danger");
+  //       }
+  //     },
+  //     error: function(xhr) {
+  //       showAlert(`Error toggling light: ${xhr.responseText}`, "danger");
+  //     },
+  //     complete: function() {
+  //       button.prop("disabled", false);
+  //       fetchLightStatus(); // Ensure button state is refreshed even if toggle fails
+  //     }
+  //   });
+  // }
+
   function toggleTopLight() {
     const button = $("#toggle-top-light");
+    const currentAction = button.data("action"); // 'on' or 'off'
     const lightId = button.data("id");
-    const action = button.data("action");
-    if (!lightId || !action) {
+  
+    if (!currentAction || (currentAction === "on" && !lightId)) {
       showAlert("Top light is not available", "danger");
       return;
     }
-
+  
     button.prop("disabled", true);
     const originalText = button.html();
     button.html('<span class="spinner-border spinner-border-sm"></span> Processing...');
-
+  
+    // Determine URL and what new values should be
+    let url, newAction, newClass, newText;
+  
+    if (currentAction === "on") {
+      url = `/api/v1/camera-status/lights/on/${lightId}/`;
+      newAction = "off";
+      newClass = "btn-danger";
+      newText = '<span class="btn-label">5</span> Turn Off';
+    } else {
+      url = `/api/v1/camera-status/lights/off-all/`;
+      newAction = "on";
+      newClass = "btn-success";
+      newText = '<span class="btn-label">5</span> Turn on top light';
+    }
+  
     $.ajax({
-      url: `/api/v1/camera-status/lights/${action}/${lightId}/`,
+      url: url,
       method: "POST",
       headers: { "X-CSRFToken": getCSRFToken() },
       success: function(response) {
         if (response.success) {
-          showAlert(response.msg, "success");
-          fetchLightStatus();
+          showAlert(response.msg || "Light toggled.", "success");
+  
+          if (currentAction === "off") {
+            // Re-fetch status so the correct `data-id` gets restored
+            fetchLightStatus();
+          }
+  
+          // Update button immediately
+          button.removeClass("btn-success btn-danger btn-secondary")
+                .addClass(newClass)
+                .attr("data-action", newAction)
+                .html(newText);
         } else {
-          showAlert(response.msg, "danger");
+          showAlert(response.msg || "Error occurred", "danger");
         }
       },
       error: function(xhr) {
-        showAlert(`Error toggling light: ${xhr.responseText}`, "danger");
+        showAlert(`Error: ${xhr.responseText}`, "danger");
       },
       complete: function() {
         button.prop("disabled", false);
-        fetchLightStatus(); // Ensure button state is refreshed even if toggle fails
       }
     });
   }
+    
+  
 
   $("#toggle-top-light").click(toggleTopLight);
 
@@ -539,12 +658,14 @@ $(document).ready(function() {
             }
           });
         }
-        startLiveView();
+        startLiveView(WEBCAM_STREAM_URL);
+        $("#switchLabel").text("Webcam Live View");
+        $("#cameraSwitch").prop("checked", false);
       },
       error: function() {
         console.error("Failed to fetch camera settings");
         showAlert("Failed to fetch camera settings", "danger");
-        startLiveView();
+        startLiveView(WEBCAM_STREAM_URL);
       }
     });
   }
@@ -552,4 +673,5 @@ $(document).ready(function() {
   //fetchCameraSettings();
 //   setInterval(fetchCameraSettings, 2000);
   fetchLightStatus(); // Initial light status fetch
+  setInterval(fetchLightStatus, 30000); // Fetch light status every 30 seconds to sync with server
 });

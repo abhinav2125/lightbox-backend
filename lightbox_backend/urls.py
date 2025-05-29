@@ -1,6 +1,7 @@
 # myproject/urls.py
 from django.contrib import admin
 from django.urls import path, include
+
 from myapp.views.getCameraInfoView import CameraInfoView
 from myapp.views.lightControlViews import TurnOffAllLights, TurnOnLight, TurnOffLight
 # from myapp.views.cameraSettings import CameraSettingsView
@@ -15,7 +16,7 @@ from myapp.views.live_view_view import LiveViewView
 from myapp.views.camera_status_view import CameraStatusView
 from myapp.views.disk_info_view import DiskInfoView
 from myapp.views.file_management_view import MountedDeviceListCreateView, MountedDeviceDetailView
-from myapp.views.light_control_view import LightPinListCreateView, LightPinDetailView, TurnOffAllLights, TurnOnLight, TurnOffLight, LightStatusView
+from myapp.views.light_control_view import LightPinListCreateView, LightPinDetailView, TurnOffAllLights, TurnOnLight, TurnOffLight, LightStatusView, UpdateLastActivity
 from myapp.views.USBDeviceControlView import USBDeviceListView, USBDeviceControlView
 from myapp.views.show_images_view import ShowImagesView
 from myapp.views.user_camera_config_view import GetUserPreferences
@@ -43,8 +44,6 @@ urlpatterns = [
     
     path('admin/', admin.site.urls),
     path('health/', health_check, name='health_check'),
-    #path('api/v1/camera-status/api/items/', ItemListView.as_view(), name='item-list'),
-    #path('api/v1/camera-status/api/items/<int:item_id>/', ItemDetailView.as_view(), name='item-detail'),
     path('api/v1/camera-status/camera-info/', CameraInfoView.as_view(), name='camera-info'),
     path('api/v1/camera-status/lights/off-all/', TurnOffAllLights.as_view(), name='turn_off_all_lights'),
     path('api/v1/camera-status/lights/on/<int:pin>/', TurnOnLight.as_view(), name='turn_on_light'),
@@ -54,7 +53,8 @@ urlpatterns = [
     path('api/v1/camera-status/camera-configs/', CameraSettingsView.as_view(), name='camera-settings'),
     path('api/v1/camera-status/set-config/', SetCameraConfigView.as_view(), name='set-camera-config'),
     path('api/v1/camera-status/set-config-batch/', BatchSetCameraConfigView.as_view(), name='batch-set-camera-configs'),
-	# Login URL for generating tokens
+	
+    # Login URL for generating tokens
     path('api/v1/login', LoginView.as_view(), name='login'),
     path('api/v1/auth/token/', OAuth2TokenView.as_view(), name='auth-token'),
     path('o/', include('oauth2_provider.urls', namespace='oauth2_provider')),  # OAuth2 Endpoints
@@ -93,6 +93,8 @@ urlpatterns = [
     path('image-groups/', image_groups_page.as_view(), name='image-groups-page'),
     
     path('api/v1/execute-camera-commands/', ExecuteCameraCommandsView.as_view(), name='execute_camera_commands'),
+    path('api/v1/user-activity/', UpdateLastActivity.as_view(), name='update_user_activity'),
+
     # path('api/v1/live-view/', LiveViewView.as_view(), name='live_view'),
     # path('api/v1/stop-live-view/', StopLiveViewView.as_view(), name='stop_live_view'),
     

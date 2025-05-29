@@ -1,5 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import User
+from django.utils import timezone
+
 
 # Create your models here.
 class LightPin(models.Model):
@@ -27,3 +29,7 @@ class UserCameraConfig(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.config_name} ({self.display_type})"
+
+class LastActivity(models.Model):
+    id = models.IntegerField(primary_key=True, default=1)
+    last_activity_time = models.DateTimeField(default=timezone.now)

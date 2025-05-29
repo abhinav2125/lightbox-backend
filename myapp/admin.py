@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import LightPin, MountedDevice, UserCameraConfig
+from .models import LightPin, MountedDevice, UserCameraConfig, LastActivity
 
 # Register your models here.
 
@@ -7,3 +7,4 @@ from .models import LightPin, MountedDevice, UserCameraConfig
 admin.site.register(LightPin)
 admin.site.register(MountedDevice)
 admin.site.register(UserCameraConfig)
+admin.site.register(LastActivity)

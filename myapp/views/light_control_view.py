@@ -5,6 +5,9 @@ from rest_framework import status
 from myapp.models import LightPin
 from myapp.serializers import LightPinSerializer
 import subprocess
+from rest_framework.permissions import AllowAny
+from django.utils import timezone
+from myapp.models import LastActivity
 
 class LightPinListCreateView(APIView):
     def get(self, request):
@@ -59,6 +62,7 @@ class LightStatusView(APIView):
         try:
             pins = LightPin.objects.all()
             status_data = []
+            subprocess.run(["pinctrl", "get", "24"], capture_output=True, text=True)
             for pin in pins:
                 # Check pin status using pinctrl get
                 result = subprocess.run(["pinctrl", "get", str(pin.pin_number)], capture_output=True, text=True)
@@ -79,6 +83,7 @@ class LightStatusView(APIView):
                 "msg": f"Error retrieving light statuses: {str(e)}",
                 "data": []
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
 class TurnOffAllLights(APIView):
     def post(self, request):
         try:
@@ -142,4 +147,14 @@ class TurnOffLight(APIView):
                 "msg": str(e),
                 "data": {}
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+class UpdateLastActivity(APIView):
+    permission_classes = [AllowAny]  # Restrict in production
+
+    def post(self, request):
+        LastActivity.objects.update_or_create(
+            id=1,
+            defaults={"last_activity_time": timezone.now()}
+        )
+        return Response({"success": True, "msg": "Activity updated"})
 
