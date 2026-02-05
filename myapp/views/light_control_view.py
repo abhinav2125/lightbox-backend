@@ -62,7 +62,6 @@ class LightStatusView(APIView):
         try:
             pins = LightPin.objects.all()
             status_data = []
-            subprocess.run(["pinctrl", "get", "24"], capture_output=True, text=True)
             for pin in pins:
                 # Check pin status using pinctrl get
                 result = subprocess.run(["pinctrl", "get", str(pin.pin_number)], capture_output=True, text=True)
@@ -90,6 +89,9 @@ class TurnOffAllLights(APIView):
             pins = LightPin.objects.all()
             for pin in pins:
                 subprocess.run(["pinctrl", "set", str(pin.pin_number), "op", "dh"])
+            LastActivity.objects.update_or_create(
+                id=1, defaults={"last_activity_time": timezone.now()}
+            )
             return Response({
                 "success": True,
                 "msg": "All lights turned off.",
@@ -105,8 +107,11 @@ class TurnOffAllLights(APIView):
 class TurnOnLight(APIView):
     def post(self, request, pin):
         try:
-            pin_no = LightPin.objects.get(pk=pin) 
+            pin_no = LightPin.objects.get(pk=pin)
             subprocess.run(["pinctrl", "set", str(pin_no.pin_number), "op", "dl"])
+            LastActivity.objects.update_or_create(
+                id=1, defaults={"last_activity_time": timezone.now()}
+            )
             return Response({
                 "success": True,
                 "msg": f"Light on pin {pin_no.pin_number} turned on.",
@@ -130,6 +135,9 @@ class TurnOffLight(APIView):
         try:
             pin_no = LightPin.objects.get(pk=pin)
             subprocess.run(["pinctrl", "set", str(pin_no.pin_number), "op", "dh"])
+            LastActivity.objects.update_or_create(
+                id=1, defaults={"last_activity_time": timezone.now()}
+            )
             return Response({
                 "success": True,
                 "msg": f"Light on pin {pin_no.pin_number} turned off.",

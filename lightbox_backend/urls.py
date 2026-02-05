@@ -3,7 +3,6 @@ from django.contrib import admin
 from django.urls import path, include
 
 from myapp.views.getCameraInfoView import CameraInfoView
-from myapp.views.lightControlViews import TurnOffAllLights, TurnOnLight, TurnOffLight
 # from myapp.views.cameraSettings import CameraSettingsView
 from myapp.views.camera_config_view import CameraSettingsView, SetCameraConfigView, BatchSetCameraConfigView, CameraControlView, CameraControlViewTest
 from myapp.views.capture_view_test import CaptureBatchImageView as CaptureBatchImageViewTest, CaptureLabelImageView, CaptureSheerImageView, ExecuteCameraCommandsView
@@ -67,11 +66,8 @@ urlpatterns = [
     path('api/v1/disk-info/<int:id>/', DiskInfoView.as_view(), name='disk-info'),
     path('api/v1/mounted-devices', MountedDeviceListCreateView.as_view(), name='mounted-device-list-create'),
     path('api/v1/mounted-devices/<int:pk>', MountedDeviceDetailView.as_view(), name='mounted-device-detail'),
-    path('api/v1/pins', LightPinListCreateView.as_view(), name='pin-list-create'),
-    path('api/v1/pins/<int:pk>', LightPinDetailView.as_view(), name='pin-detail'),
-    path('api/v1/lights/off-all', TurnOffAllLights.as_view(), name='turn-off-all-lights'),
-    path('api/v1/lights/on/<int:pin_id>', TurnOnLight.as_view(), name='turn-on-light'),
-    path('api/v1/lights/off/<int:pin_id>', TurnOffLight.as_view(), name='turn-off-light'),
+    path('api/v1/pins/', LightPinListCreateView.as_view(), name='pin-list-create'),
+    path('api/v1/pins/<int:pk>/', LightPinDetailView.as_view(), name='pin-detail'),
 
 
     path('api/v1/show-images', ShowImagesView.as_view(), name='show-images'),
