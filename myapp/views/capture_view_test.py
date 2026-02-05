@@ -20,9 +20,7 @@ import glob
 import threading
 import signal
 from django.utils import timezone
-
-# Global lock for camera access
-camera_lock = threading.Lock()
+from myapp.views.camera_utils import camera_lock, init_camera_with_retries
 
 # --- Logging Setup ---
 logging.basicConfig(
@@ -38,8 +36,6 @@ logger = logging.getLogger(__name__)
 # --- Stream Script Control ---
 PID_FILE = "/tmp/live_view.pid"
 STREAM_SCRIPT_PATH = "/home/pi/humza/lightbox_backend/myapp/liveview.py"  # Update with actual path
-CAMERA_INIT_RETRIES = 3
-CAMERA_INIT_RETRY_DELAY = 2
 INACTIVITY_TIMEOUT = 60  # 1 minute in seconds
 
 def stop_stream_script():
@@ -121,25 +117,6 @@ def start_stream_script():
     except Exception as e:
         logger.error(f"Error starting stream script: {e}", exc_info=True)
         return False
-
-def init_camera_with_retries():
-    """Initializes the camera with retries."""
-    for attempt in range(CAMERA_INIT_RETRIES):
-        try:
-            camera = gp.Camera()
-            camera.init()
-            logger.info("Camera initialized successfully.")
-            return camera
-        except gp.GPhoto2Error as ex:
-            logger.error(f"Camera init attempt {attempt + 1}/{CAMERA_INIT_RETRIES} failed: [{ex.code}] {ex.string}")
-            if attempt < CAMERA_INIT_RETRIES - 1:
-                time.sleep(CAMERA_INIT_RETRY_DELAY)
-        except Exception as e:
-            logger.error(f"Unexpected error during camera init attempt {attempt + 1}: {e}")
-            if attempt < CAMERA_INIT_RETRIES - 1:
-                time.sleep(CAMERA_INIT_RETRY_DELAY)
-    logger.error("Failed to initialize camera after all retries.")
-    return None
 
 class LightAndNfsMixin:
     def turn_on_light(self, pin_number):
