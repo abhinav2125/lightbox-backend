@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 # --- Stream Script Control ---
 PID_FILE = "/tmp/live_view.pid"
-STREAM_SCRIPT_PATH = "/home/pi/humza/lightbox_backend/myapp/liveview.py"  # Update with actual path
+STREAM_SCRIPT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "liveview.py")
 INACTIVITY_TIMEOUT = 60  # 1 minute in seconds
 
 def stop_stream_script():

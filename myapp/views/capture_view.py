@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework import status
 import subprocess
 import os
+import psutil
 from myapp.models import MountedDevice, LightPin
 import time
 from myapp.serializers import LightPinSerializer
@@ -15,6 +16,103 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 import sys
 from datetime import datetime
+
+# --- Stream Script Control ---
+PID_FILE = "/tmp/live_view.pid"
+STREAM_SCRIPT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "liveview.py")
+
+# --- Logging Setup ---
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - [%(threadName)s] - %(message)s',
+    handlers=[
+        logging.FileHandler('/tmp/django_camera.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+
+def stop_stream_script():
+    """Stops the live view streaming script by PID or process name."""
+    try:
+        # Try PID file first
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE, 'r') as f:
+                pid = int(f.read().strip())
+            if psutil.pid_exists(pid):
+                logger.info(f"Sending SIGTERM to stream script with PID {pid}...")
+                process = psutil.Process(pid)
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                    logger.info("Stream script terminated successfully.")
+                except psutil.TimeoutExpired:
+                    logger.warning(f"Stream script (PID {pid}) did not terminate, sending SIGKILL...")
+                    process.kill()
+            else:
+                logger.info(f"Process with PID {pid} not running.")
+            if os.path.exists(PID_FILE):
+                os.remove(PID_FILE)
+                logger.info(f"Removed PID file: {PID_FILE}")
+            return True
+
+        # Fallback: Search for process by name
+        logger.info("PID file not found, searching for liveview.py process...")
+        for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+            try:
+                if 'liveview.py' in ' '.join(proc.info['cmdline']):
+                    pid = proc.info['pid']
+                    logger.info(f"Found stream script with PID {pid}, sending SIGTERM...")
+                    proc.terminate()
+                    proc.wait(timeout=10)
+                    logger.info(f"Stream script (PID {pid}) terminated successfully.")
+                    if os.path.exists(PID_FILE):
+                        os.remove(PID_FILE)
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired) as e:
+                logger.warning(f"Error terminating process {proc.info['pid']}: {e}")
+                if isinstance(e, psutil.TimeoutExpired):
+                    proc.kill()
+                    logger.info(f"Forcibly killed stream script (PID {proc.info['pid']}).")
+        logger.info("No stream script process found.")
+        return True
+    except Exception as e:
+        logger.error(f"Error stopping stream script: {e}", exc_info=True)
+        return False
+
+
+def start_stream_script():
+    """Starts the live view streaming script."""
+    try:
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE, 'r') as f:
+                pid = int(f.read().strip())
+            if psutil.pid_exists(pid):
+                logger.info(f"Stream script already running with PID {pid}.")
+                return True
+            else:
+                logger.info("Stale PID file found, removing...")
+                os.remove(PID_FILE)
+
+        logger.info("Starting stream script...")
+        process = subprocess.Popen(
+            ["python3", STREAM_SCRIPT_PATH],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True
+        )
+        time.sleep(2)  # Give the script time to start
+        if process.poll() is None:
+            logger.info(f"Stream script started with PID {process.pid}.")
+            return True
+        else:
+            stdout, stderr = process.communicate()
+            logger.error(f"Stream script failed to start: {stderr.decode()}")
+            return False
+    except Exception as e:
+        logger.error(f"Error starting stream script: {e}", exc_info=True)
+        return False
 
 class CaptureImageView(APIView):
     CAPTURE_DIR = "/capture"
