@@ -180,6 +180,16 @@ class LightAndNfsMixin:
             logging.error(f"Error determining next image number: {e}")
             return str(e)
 
+    def set_camera_config(self, config, config_data):
+        """Sets the camera configuration parameters from the provided data."""
+        for key, value in config_data.items():
+            try:
+                child = config.get_child_by_name(key)
+                child.set_value(value)
+                logging.info(f"Set {key} to {value}")
+            except gp.GPhoto2Error as e:
+                logging.error(f"Error setting {key} to {value}: {e}")
+
 class CaptureImageView(APIView, LightAndNfsMixin):
     CAPTURE_DIR = "/capture"
     NAS_IP = "192.168.1.200"
@@ -309,15 +319,6 @@ class CaptureImageView(APIView, LightAndNfsMixin):
             logging.error(f"No light found with description '{description}'.")
         except Exception as e:
             logging.error(f"Error turning on light with description '{description}': {e}")
-
-    def set_camera_config(self, config, config_data):
-        for key, value in config_data.items():
-            try:
-                child = config.get_child_by_name(key)
-                child.set_value(value)
-                logging.info(f"Set {key} to {value}")
-            except gp.GPhoto2Error as e:
-                logging.error(f"Error setting {key} to {value}: {e}")
 
 class CaptureBatchImageView(APIView, LightAndNfsMixin):
     CAPTURE_DIR = "/capture"
