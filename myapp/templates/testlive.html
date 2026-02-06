@@ -3,51 +3,128 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Full-Screen Live View</title>
+  <title>Live View — Lightbox</title>
+
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Bootstrap Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
+    :root {
+      --bg-body: #0d0f12;
+      --bg-card: #161a20;
+      --border-color: #2a3038;
+      --text-primary: #e8eaed;
+      --text-muted: #5c6370;
+      --accent-green: #3da55c;
+      --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #000;
+      background-color: var(--bg-body);
+      font-family: var(--font-family);
     }
+
     #live-view-img {
       position: fixed;
       top: 0;
       left: 0;
       width: 100vw;
       height: 100vh;
-      object-fit: contain; /* Maintains aspect ratio */
+      object-fit: contain;
       z-index: 1;
     }
+
     #live-view-placeholder {
       position: fixed;
       top: 0;
       left: 0;
       width: 100vw;
       height: 100vh;
-      background-color: #1a1a1a;
-      color: #fff;
-      font-family: Arial, sans-serif;
-      font-size: 1.5rem;
+      background-color: var(--bg-body);
+      color: var(--text-muted);
+      font-size: 1rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      z-index: 2;
+    }
+
+    #live-view-placeholder i {
+      font-size: 48px;
+      animation: pulse 3s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.3; }
+      50% { opacity: 0.7; }
+    }
+
+    .hidden { display: none !important; }
+
+    /* Auto-hiding control strip */
+    .control-strip {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 56px;
+      background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 2;
+      gap: 16px;
+      padding: 0 20px;
+      z-index: 100;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
     }
-    .hidden {
-      display: none;
+
+    .control-strip.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .control-strip a {
+      color: var(--text-primary);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      transition: background 0.15s ease;
+    }
+
+    .control-strip a:hover {
+      background: rgba(255, 255, 255, 0.15);
     }
   </style>
 </head>
 <body>
   <img id="live-view-img" src="/stream.mjpg" alt="Live View">
-  <div id="live-view-placeholder">Loading Live View...</div>
+  <div id="live-view-placeholder">
+    <i class="bi bi-camera-video"></i>
+    <span>Loading Live View...</span>
+  </div>
+
+  <!-- Auto-hiding control strip -->
+  <div class="control-strip" id="control-strip">
+    <a href="/"><i class="bi bi-arrow-left"></i> Dashboard</a>
+  </div>
+
   <script src="/static/js/testlive.js"></script>
 </body>
 </html>

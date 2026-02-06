@@ -5,6 +5,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.views.generic import TemplateView
+from django.views.generic.base import RedirectView
 
 
 
@@ -331,8 +332,9 @@ class BatchSetCameraConfigView(APIView):
             return Response({'error': f'An unexpected error occurred: {str(e)}'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-class CameraControlView(TemplateView):
-    template_name = 'camera_control.html'
+class CameraControlView(RedirectView):
+    url = '/'
+    permanent = False
 
 class CameraControlViewTest(TemplateView):
     template_name = 'camera_control_test.html'

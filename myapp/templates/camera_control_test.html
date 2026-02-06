@@ -1,263 +1,137 @@
+{% extends "base.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Camera Configuration Control</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-  <meta name="csrf-token" content="{{ csrf_token }}">
-  <style>
-    body {
-      background-color: #f8f9fa;
-    }
-    .main-container {
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 15px;
-    }
-    .control-buttons .btn {
-      margin: 4px;
-      font-size: 0.85rem;
-      font-weight: 500;
-      padding: 6px 12px;
-      position: relative;
-      border-radius: 4px;
-    }
-    .btn-label {
-      position: absolute;
-      top: -1px;
-      left: 2px;
-      font-size: 12px;
-      font-weight: bold;
-      color: inherit;
-      opacity: 0.7;
-    }
-    #live-view-section {
-      margin-top: 15px;
-      text-align: center;
-    }
-    #live-view-img {
-      max-width: 100%;
-      border: 1px solid #ddd;
-      border-radius: 5px;
-      display: inline-block;
-    }
-    #live-view-img-placeholder {
-      display: block;
-      width: 640px;
-      height: 480px;
-      background-color: #e9ecef;
-      color: #6c757d;
-      font-size: 1rem;
-      font-weight: 500;
-      text-align: center;
-      line-height: 480px;
-      border: 1px solid #ddd;
-      border-radius: 5px;
-      margin: 0 auto;
-    }
-    .camera-switch {
-      margin: 10px 0;
-      display: flex;
-      justify-content: center;
-    }
-    #countdown-timer {
-      font-size: 1.25rem;
-      font-weight: bold;
-      color: #dc3545;
-      text-align: center;
-      margin: 10px 0;
-    }
-    .accordion-button {
-      font-weight: 500;
-      font-size: 0.9rem;
-    }
-    .table {
-      background-color: #fff;
-      border-radius: 5px;
-      overflow: hidden;
-      font-size: 0.85rem;
-    }
-    .table thead {
-      background-color: #343a40;
-      color: #fff;
-    }
-    .alert-container {
-      position: fixed;
-      top: 15px;
-      right: 15px;
-      z-index: 1000;
-      width: 280px;
-    }
-    .section-card {
-      background-color: #fff;
-      border-radius: 8px;
-      padding: 15px;
-      margin-bottom: 15px;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-    }
-    .h4 {
-      font-size: 1.25rem;
-    }
-    @media (max-width: 576px) {
-      .control-buttons .btn {
-        width: 100%;
-        margin: 4px 0;
-        font-size: 0.8rem;
-        padding: 5px 10px;
-      }
-      .main-container {
-        padding: 10px;
-      }
-      .alert-container {
-        width: 90%;
-        right: 5%;
-      }
-      #live-view-img, #live-view-img-placeholder {
-        width: 100%;
-        height: 240px;
-        line-height: 240px;
-      }
-      .camera-switch {
-        font-size: 0.9rem;
-      }
-      .h4 {
-        font-size: 1.1rem;
-      }
-    }
-    @media (min-width: 577px) and (max-width: 768px) {
-      .control-buttons .btn {
-        font-size: 0.8rem;
-        padding: 5px 10px;
-      }
-      #live-view-img, #live-view-img-placeholder {
-        width: 480px;
-        height: 360px;
-        line-height: 360px;
-      }
-    }
-    @media (min-width: 769px) {
-      .control-buttons {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-    }
-  </style>
-</head>
-<body>
-  <div class="main-container">
-    <!-- Header -->
-    <h1 class="display-6 fw-bold text-danger mb-3">Camera Configuration Control</h1>
 
-    <!-- Alerts -->
-    <div class="alert-container" id="alert-container"></div>
+{% block title %}Dashboard — Lightbox{% endblock %}
 
-    <!-- Control Buttons -->
-    <div class="section-card">
-      <h2 class="h4 mb-3">Camera Controls</h2>
-      <div class="control-buttons">
-        <button id="capture-label" class="btn btn-warning">
-          <span class="btn-label">1</span> Capture Label
-        </button>
-        <button id="capture-batch" class="btn btn-danger">
-          <span class="btn-label">2</span> Capture Batch Image
-        </button>
-        <button id="capture-color-checker" class="btn btn-primary" disabled>
-          <span class="btn-label">3</span> Capture Color Checker
-        </button>
-        <button id="capture-sheer" class="btn btn-primary">
-          <span class="btn-label">4</span> Capture Sheer Image
-        </button>
-        <button id="toggle-top-light" class="btn btn-secondary">
-          <span class="btn-label">5</span> Turn on top light
-        </button>
-        <button id="execute-commands" class="btn btn-info">
-          <span class="btn-label">6</span> Execute Camera Commands
-        </button>
-      </div>
-    </div>
+{% block content %}
+<div class="studio-container">
+  <div class="studio-grid">
 
-    <!-- Countdown Timer -->
-    <div id="countdown-timer"></div>
-
-    <!-- API Response -->
-    <div id="capture-response" class="mt-3"></div>
-
-    <!-- Live View Section -->
-    <div id="live-view-section" class="section-card">
-      <h2 class="h4 mb-3">Live View</h2>
-      <div class="camera-switch">
-        <div class="form-check form-switch">
-          <input class="form-check-input" type="checkbox" id="cameraSwitch">
-          <label class="form-check-label" for="cameraSwitch">
-            <span id="switchLabel">Webcam Live View</span>
-          </label>
+    <!-- ===== LEFT COLUMN: Live View Hero ===== -->
+    <div>
+      <!-- Live View Panel -->
+      <div class="studio-panel" style="padding: 0; overflow: hidden;">
+        <div class="studio-live-view" id="live-view-container">
+          <img id="live-view-img" src="http://192.168.1.211:8081/?action=stream" alt="Live View"
+               onerror="this.style.display='none';document.getElementById('live-view-img-placeholder').style.display='flex';">
+          <div id="live-view-img-placeholder" class="studio-live-view__placeholder">
+            <i class="bi bi-camera-video"></i>
+            <span>Live View Inactive</span>
+          </div>
         </div>
       </div>
-      <!-- <img id="live-view-img" src="http://192.168.1.211:8080/stream.mjpg" alt="Live View" class="img-fluid" onerror="this.style.display='none';document.getElementById('live-view-img-placeholder').style.display='block';"> -->
-      <img id="live-view-img" src="http://192.168.1.211:8081/?action=stream"  alt="Live View" class="img-fluid" onerror="this.style.display='none';document.getElementById('live-view-img-placeholder').style.display='block';">
-      <div id="live-view-img-placeholder">Live View Inactive</div>
+
+      <!-- Camera Source + Stream Status -->
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 12px; flex-wrap: wrap; gap: 8px;">
+        <div class="studio-switch">
+          <button class="studio-switch__option active" id="switch-webcam" type="button">Webcam</button>
+          <button class="studio-switch__option" id="switch-dslr" type="button">DSLR</button>
+        </div>
+        <div class="studio-stream-status" id="stream-status">
+          <span class="studio-stream-status__dot"></span>
+          <span id="stream-status-text">Idle</span>
+        </div>
+      </div>
+
+      <!-- Countdown Timer -->
+      <div class="studio-countdown" id="countdown-timer"></div>
+
+      <!-- API Response -->
+      <div id="capture-response" style="margin-top: 12px;"></div>
     </div>
 
-    <!-- Light Status Section -->
-    <div class="section-card">
-      <h2 class="h4 mb-3">
-        Light Status
-        <button id="refresh-lights" class="btn btn-info btn-sm ms-2">Refresh</button>
-      </h2>
-      <div class="accordion" id="lightStatusAccordion">
-        <div class="accordion-item">
-          <h2 class="accordion-header" id="lightStatusHeading">
-            <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#lightStatusCollapse" aria-expanded="false" aria-controls="lightStatusCollapse">
-              Show Light Status
-            </button>
-          </h2>
-          <div id="lightStatusCollapse" class="accordion-collapse collapse" aria-labelledby="lightStatusHeading" data-bs-parent="#lightStatusAccordion">
-            <div class="accordion-body">
-              <table class="table table-bordered">
-                <thead>
-                  <tr>
-                    <th>Pin Number</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="light-status-table"></tbody>
-              </table>
+    <!-- ===== RIGHT COLUMN: Controls + Status ===== -->
+    <div>
+      <!-- Action Buttons -->
+      <div class="studio-panel">
+        <div class="studio-panel__header">Camera Controls</div>
+        <div class="studio-btn-grid">
+          <button id="capture-label" class="studio-btn studio-btn--amber">
+            <span class="kbd-hint">1</span> Capture Label
+          </button>
+          <button id="capture-batch" class="studio-btn studio-btn--red">
+            <span class="kbd-hint">2</span> Capture Batch
+          </button>
+          <button id="capture-color-checker" class="studio-btn studio-btn--blue" disabled>
+            <span class="kbd-hint">3</span> Color Checker
+          </button>
+          <button id="capture-sheer" class="studio-btn studio-btn--blue">
+            <span class="kbd-hint">4</span> Capture Sheer
+          </button>
+          <button id="toggle-top-light" class="studio-btn studio-btn--muted">
+            <span class="kbd-hint">5</span> Top Light
+          </button>
+          <button id="execute-commands" class="studio-btn studio-btn--cyan">
+            <span class="kbd-hint">6</span> Execute Cmds
+          </button>
+        </div>
+      </div>
+
+      <!-- Camera Settings Readouts -->
+      <div class="studio-panel" style="margin-top: 12px;">
+        <div class="studio-panel__header">Camera Settings</div>
+        <div class="studio-readouts">
+          <div class="studio-readout">
+            <div class="studio-readout__label">ISO</div>
+            <div class="studio-readout__value" id="iso">—</div>
+          </div>
+          <div class="studio-readout">
+            <div class="studio-readout__label">Color Temp</div>
+            <div class="studio-readout__value" id="color-temp">—</div>
+          </div>
+          <div class="studio-readout">
+            <div class="studio-readout__label">Aperture</div>
+            <div class="studio-readout__value" id="aperture">—</div>
+          </div>
+          <div class="studio-readout">
+            <div class="studio-readout__label">Shutter</div>
+            <div class="studio-readout__value" id="shutter-speed">—</div>
+          </div>
+          <div class="studio-readout studio-readout--wide">
+            <div class="studio-readout__label">Focus Mode</div>
+            <div class="studio-readout__value" id="focus-mode">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Light Status -->
+      <div class="studio-panel" style="margin-top: 12px;">
+        <div class="studio-panel__header" style="display: flex; align-items: center; justify-content: space-between;">
+          Light Status
+          <button id="refresh-lights" class="studio-btn studio-btn--muted" style="padding: 4px 10px; font-size: 11px;">
+            <i class="bi bi-arrow-clockwise"></i> Refresh
+          </button>
+        </div>
+        <div class="accordion studio-accordion" id="lightStatusAccordion">
+          <div class="accordion-item">
+            <h2 class="accordion-header" id="lightStatusHeading">
+              <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#lightStatusCollapse" aria-expanded="false" aria-controls="lightStatusCollapse">
+                Show Light Status
+              </button>
+            </h2>
+            <div id="lightStatusCollapse" class="accordion-collapse collapse" aria-labelledby="lightStatusHeading" data-bs-parent="#lightStatusAccordion">
+              <div class="accordion-body">
+                <table class="studio-table">
+                  <thead>
+                    <tr>
+                      <th>Pin</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="light-status-table"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Camera Config Table -->
-    <div class="section-card">
-      <h2 class="h4 mb-3">Current Camera Settings</h2>
-      <table class="table table-bordered">
-        <thead>
-          <tr>
-            <th>ISO</th>
-            <th>Color Temperature</th>
-            <th>Aperture</th>
-            <th>Shutter Speed</th>
-            <th>Focus Mode</th>
-          </tr>
-        </thead>
-        <tbody id="camera-config-table">
-          <tr>
-            <td id="iso">-</td>
-            <td id="color-temp">-</td>
-            <td id="aperture">-</td>
-            <td id="shutter-speed">-</td>
-            <td id="focus-mode">-</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
   </div>
+</div>
+{% endblock %}
 
-  <script src="/static/js/camera-control.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+{% block extra_scripts %}
+<script src="{% static 'js/camera-control.js' %}"></script>
+{% endblock %}

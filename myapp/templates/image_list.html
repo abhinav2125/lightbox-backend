@@ -1,55 +1,27 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Image Groups</title>
-  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css">
-  <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
-  <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>
-  <meta name="csrf-token" content="{{ csrf_token }}">
-  <style>
-    .thumbnail-img {
-      max-width: 100px;
-      max-height: 100px;
-      cursor: pointer;
-      margin: 5px;
-    }
-    .modal-img {
-      max-width: 100%;
-      max-height: 80vh;
-    }
-    .image-table {
-      margin-top: 20px;
-    }
-    .group-row {
-      cursor: pointer;
-    }
-    .thumbnail-row {
-      background-color: #f8f9fa;
-    }
-    #refresh-groups {
-      margin-left: 10px;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1 class="mt-4 text-primary">Image Groups</h1>
+{% extends "base.html" %}
+{% load static %}
 
-    <!-- Alerts -->
-    <div id="alert-container"></div>
+{% block title %}Images — Lightbox{% endblock %}
 
-    <!-- Mount Point Input -->
-    <div class="form-group mt-3">
-      <label for="mount-point">Mount Point</label>
-      <input type="text" id="mount-point" class="form-control" value="/mnt/synology" placeholder="Enter mount point">
-      <button id="refresh-groups" class="btn btn-info btn-sm mt-2">Refresh</button>
+{% block content %}
+<div class="studio-container">
+
+  <!-- Mount Point -->
+  <div class="studio-panel" style="margin-bottom: 16px;">
+    <div class="studio-panel__header">Mount Point</div>
+    <div style="display: flex; gap: 8px; align-items: center;">
+      <input type="text" id="mount-point" class="studio-input" style="flex: 1;" value="/mnt/synology" placeholder="Enter mount point">
+      <button id="refresh-groups" class="studio-btn studio-btn--cyan">
+        <i class="bi bi-arrow-clockwise"></i> Refresh
+      </button>
     </div>
+  </div>
 
-    <!-- Image Groups Table -->
-    <h2 class="mt-4">Captured Image Groups</h2>
-    <table class="table table-bordered image-table">
-      <thead class="thead-dark">
+  <!-- Image Groups -->
+  <div class="studio-panel">
+    <div class="studio-panel__header">Captured Image Groups</div>
+    <table class="studio-table">
+      <thead>
         <tr>
           <th>Group Number</th>
           <th>Image Count</th>
@@ -59,112 +31,107 @@
     </table>
   </div>
 
-  <!-- Full Image Modal -->
-  <div class="modal fade" id="imageModal" tabindex="-1" role="dialog" aria-labelledby="imageModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg" role="document">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h5 class="modal-title" id="imageModalLabel">Image View</h5>
-          <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-            <span aria-hidden="true">&times;</span>
-          </button>
-        </div>
-        <div class="modal-body text-center">
-          <img id="modal-image" class="modal-img" src="" alt="Full-size image">
-        </div>
+</div>
+
+<!-- Full Image Modal -->
+<div class="modal fade studio-modal" id="imageModal" tabindex="-1" aria-labelledby="imageModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="imageModalLabel">Image View</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body text-center">
+        <img id="modal-image" class="modal-img" src="" alt="Full-size image">
       </div>
     </div>
   </div>
+</div>
+{% endblock %}
 
-  <script>
-    function showAlert(message, type) {
-      $("#alert-container").html(`<div class="alert alert-${type}">${message}</div>`);
-      setTimeout(() => $(".alert").fadeOut(), 3000);
+{% block extra_scripts %}
+<script>
+  function showAlert(message, type) {
+    const container = document.getElementById("toast-container");
+    if (!container) return;
+    const toast = document.createElement("div");
+    toast.className = "studio-toast studio-toast--" + type;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(function() {
+      toast.classList.add("removing");
+      toast.addEventListener("animationend", function() { toast.remove(); });
+    }, 3000);
+  }
+
+  function fetchImageGroups() {
+    const mountPoint = $("#mount-point").val();
+    if (!mountPoint) {
+      showAlert("Please enter a mount point", "warning");
+      return;
     }
 
-    function fetchImageGroups() {
-      const mountPoint = $("#mount-point").val();
-      if (!mountPoint) {
-        showAlert("Please enter a mount point", "warning");
-        return;
-      }
-
-      $.ajax({
-        url: '/api/v1/image-groups/',
-        type: 'GET',
-        data: { mount_point: mountPoint },
-        success: function(response) {
-          if (response.success) {
-            renderImageGroups(response.data);
-          } else {
-            showAlert(response.msg, "danger");
-          }
-        },
-        error: function(xhr) {
-          showAlert(`Error fetching image groups: ${xhr.responseText}`, "danger");
+    $.ajax({
+      url: '/api/v1/image-groups/',
+      type: 'GET',
+      data: { mount_point: mountPoint },
+      success: function(response) {
+        if (response.success) {
+          renderImageGroups(response.data);
+        } else {
+          showAlert(response.msg, "danger");
         }
-      });
-    }
+      },
+      error: function(xhr) {
+        showAlert("Error fetching image groups: " + xhr.responseText, "danger");
+      }
+    });
+  }
 
-    // function renderImageGroups(groups) {
-    //   const tbody = $("#image-groups-table").empty();
-    //   groups.forEach(group => {
-    //     const groupId = `group-${group.group_number}`;
-    //     tbody.append(`
-    //       <tr class="group-row" data-toggle="collapse" data-target="#${groupId}">
-    //         <td>${group.group_number}</td>
-    //         <td>${group.image_count}</td>
-    //       </tr>
-    //       <tr class="thumbnail-row">
-    //         <td colspan="2" class="p-0">
-    //           <div id="${groupId}" class="collapse">
-    //             <div class="p-3">
-    //               ${group.images.map(image => `
-    //                 <img src="${image.path}" class="thumbnail-img" data-toggle="modal" data-target="#imageModal" data-src="${image.path}" alt="${image.filename}">
-    //               `).join('')}
-    //             </div>
-    //           </div>
-    //         </td>
-    //       </tr>
-    //     `);
-    //   });
-    // }
-
-    function renderImageGroups(groups) {
+  function renderImageGroups(groups) {
     const tbody = $("#image-groups-table").empty();
     groups.forEach(group => {
-        const groupId = `group-${group.group_number}`;
-        tbody.append(`
-            <tr class="group-row" data-toggle="collapse" data-target="#${groupId}">
-                <td>${group.group_number}</td>
-                <td>${group.image_count}</td>
-            </tr>
-            <tr class="thumbnail-row">
-                <td colspan="2" class="p-0">
-                    <div id="${groupId}" class="collapse">
-                        <div class="p-3">
-                            ${group.images.map(image => `
-                                <img src="${image.thumbnail_path}" class="thumbnail-img" data-toggle="modal" data-target="#imageModal" data-src="${image.path}" alt="${image.filename}">
-                            `).join('')}
-                        </div>
-                    </div>
-                </td>
-            </tr>
-        `);
-    });
-}
-
-    $(document).on("click", ".thumbnail-img", function() {
-      const src = $(this).data("src");
-      $("#modal-image").attr("src", src);
-      $("#imageModal [id=imageModalLabel").text($(this).attr("alt"));
+      const groupId = `group-${group.group_number}`;
+      tbody.append(`
+        <tr class="studio-group-row" data-bs-toggle="collapse" data-bs-target="#${groupId}" aria-expanded="false">
+          <td>
+            <i class="bi bi-chevron-right studio-group-chevron"></i>
+            ${group.group_number}
+          </td>
+          <td>${group.image_count}</td>
+        </tr>
+        <tr>
+          <td colspan="2" style="padding: 0; border: none;">
+            <div id="${groupId}" class="collapse">
+              <div class="studio-thumbnail-container">
+                ${group.images.map(image => `
+                  <img src="${image.thumbnail_path}" class="studio-thumbnail" data-bs-toggle="modal" data-bs-target="#imageModal" data-src="${image.path}" alt="${image.filename}">
+                `).join('')}
+              </div>
+            </div>
+          </td>
+        </tr>
+      `);
     });
 
-    $("#refresh-groups").on("click", fetchImageGroups);
-
-    $(document).ready(function() {
-      fetchImageGroups(); // Initial fetch
+    // Handle chevron rotation on collapse events
+    tbody.find('.collapse').on('show.bs.collapse', function() {
+      $(this).closest('tr').prev('.studio-group-row').attr('aria-expanded', 'true');
+    }).on('hide.bs.collapse', function() {
+      $(this).closest('tr').prev('.studio-group-row').attr('aria-expanded', 'false');
     });
-  </script>
-</body>
-</html>
+  }
+
+  $(document).on("click", ".studio-thumbnail", function() {
+    const src = $(this).data("src");
+    $("#modal-image").attr("src", src);
+    $("#imageModalLabel").text($(this).attr("alt"));
+  });
+
+  $("#refresh-groups").on("click", fetchImageGroups);
+
+  $(document).ready(function() {
+    fetchImageGroups();
+  });
+</script>
+{% endblock %}
