@@ -22,6 +22,63 @@ function showAlert(message, type) {
   }, 3000);
 }
 
+// --- Connection Status Monitoring ---
+let connectionStatus = 'connected';
+let connectionRetries = 0;
+const MAX_CONNECTION_RETRIES = 5;
+let connectionCheckInterval;
+
+function checkConnection() {
+  $.ajax({
+    url: '/health/',
+    type: 'GET',
+    timeout: 3000,
+    success: function(response) {
+      if (connectionStatus !== 'connected') {
+        connectionStatus = 'connected';
+        connectionRetries = 0;
+        updateConnectionStatusIndicator();
+        showAlert("Connection restored", "success");
+      }
+    },
+    error: function(xhr) {
+      if (connectionStatus === 'connected') {
+        connectionStatus = 'disconnected';
+        updateConnectionStatusIndicator();
+        showAlert("Connection lost - attempting to reconnect...", "warning");
+      }
+      
+      connectionRetries++;
+      if (connectionRetries >= MAX_CONNECTION_RETRIES) {
+        clearInterval(connectionCheckInterval);
+        showAlert("Unable to restore connection. Please refresh the page.", "danger");
+      }
+    }
+  });
+}
+
+function updateConnectionStatusIndicator() {
+  // Remove existing indicator if present
+  $('#connection-status-indicator').remove();
+  
+  // Create and add new indicator
+  const indicator = $(`
+    <div id="connection-status-indicator" class="connection-status connection-status--${connectionStatus}">
+      <span class="connection-status__dot"></span>
+      <span class="connection-status__text">${connectionStatus === 'connected' ? 'Connected' : 'Disconnected'}</span>
+    </div>
+  `);
+  
+  $('.studio-nav__brand').after(indicator);
+}
+
+function startConnectionMonitoring() {
+  updateConnectionStatusIndicator();
+  connectionCheckInterval = setInterval(checkConnection, 10000); // Check every 10 seconds
+  // Initial check
+  checkConnection();
+}
+
 function getCSRFToken() {
   let csrftoken = null;
   document.cookie.split(';').forEach(cookie => {
@@ -129,6 +186,7 @@ function fetchLightStatus() {
   $.ajax({
     url: '/api/v1/camera-status/light-status/',
     type: 'GET',
+    timeout: 5000, // 5 second timeout
     success: function(response) {
       if (response.success) {
         const tbody = $("#light-status-table").empty();
@@ -169,24 +227,37 @@ function fetchLightStatus() {
                                .removeClass('studio-btn--green studio-btn--red')
                                .addClass('studio-btn--muted')
                                .html('<span class="kbd-hint">5</span> Unavailable');
-          showAlert("Top light (pin 24) not found in light status", "warning");
+          // Only show warning once, not on every refresh
+          if (!$("#toggle-top-light").data('warning-shown')) {
+            showAlert("Top light (pin 24) not found in light status", "warning");
+            $("#toggle-top-light").data('warning-shown', true);
+          }
         }
       } else {
-        showAlert(response.msg, "danger");
-        $("#toggle-top-light").prop('disabled', true)
-                             .removeClass('studio-btn--green studio-btn--red')
-                             .addClass('studio-btn--muted')
-                             .html('<span class="kbd-hint">5</span> Unavailable');
+        showAlert(response.msg || "Error fetching light status", "danger");
+        updateTopLightButtonUnavailable();
       }
     },
     error: function(xhr) {
-      showAlert("Failed to fetch light status", "danger");
-      $("#toggle-top-light").prop('disabled', true)
-                           .removeClass('studio-btn--green studio-btn--red')
-                           .addClass('studio-btn--muted')
-                           .html('<span class="kbd-hint">5</span> Unavailable');
+      let errorMsg = "Failed to fetch light status";
+      if (xhr.status === 0) {
+        errorMsg = "Network error - unable to connect to server";
+      } else if (xhr.status === 404) {
+        errorMsg = "Light status endpoint not found";
+      } else if (xhr.statusText) {
+        errorMsg += `: ${xhr.statusText}`;
+      }
+      showAlert(errorMsg, "danger");
+      updateTopLightButtonUnavailable();
     }
   });
+}
+
+function updateTopLightButtonUnavailable() {
+  $("#toggle-top-light").prop('disabled', true)
+                       .removeClass('studio-btn--green studio-btn--red')
+                       .addClass('studio-btn--muted')
+                       .html('<span class="kbd-hint">5</span> Unavailable');
 }
 
 $(document).on("click", ".toggle-light", function() {
@@ -448,6 +519,47 @@ $(document).on("click", "#capture-sheer", function() {
   }
 });
 
+// --- Color Checker Capture ---
+$(document).on("click", "#capture-color-checker", function() {
+  let button = $(this);
+  if (button.prop("disabled")) {
+    showAlert("Color checker functionality is not yet implemented", "warning");
+    return;
+  }
+  
+  const isWebcam = !isDSLR();
+  const callback = () => {
+    withProcessing(button, {
+      url: "/api/v1/capture-color-checker",
+      method: "POST",
+      contentType: "application/json",
+      headers: { "X-CSRFToken": getCSRFToken() },
+      data: JSON.stringify({"mount_point": "/mnt/synology", "is_webcam": isWebcam}),
+      success: function(response) {
+        $("#capture-response").html(`<div class="alert alert-info">Capture Color Checker Response: ${JSON.stringify(response)}</div>`);
+        showAlert("Color checker image captured successfully", "success");
+      },
+      error: function(xhr) {
+        if (xhr.status === 404) {
+          showAlert("Color checker endpoint not found. Backend functionality may not be implemented yet.", "warning");
+        } else {
+          showAlert(`Error capturing color checker image: ${xhr.responseText}`, "danger");
+        }
+      },
+      complete: function() {
+        const currentUrl = isDSLR() ? DSLR_STREAM_URL : WEBCAM_STREAM_URL;
+        if (!isWebcam) startLiveView(currentUrl);
+      }
+    });
+  };
+
+  if (isWebcam) {
+    callback();
+  } else {
+    stopLiveView(callback);
+  }
+});
+
 function startCountdown(seconds, callback) {
   let countdownDiv = $("#countdown-timer");
   countdownDiv.html(`Starting batch execution in ${seconds} seconds...`);
@@ -496,8 +608,8 @@ $(document).on("click", "#execute-commands", function() {
 
 // --- Keyboard Shortcuts with Kbd Feedback ---
 $(document).keydown(function(event) {
-  let keyMap = { 49: "1", 50: "2", 52: "4", 53: "5", 54: "6" };
-  let btnMap = { 49: "#capture-label", 50: "#capture-batch", 52: "#capture-sheer", 53: "#toggle-top-light", 54: "#execute-commands" };
+  let keyMap = { 49: "1", 50: "2", 51: "3", 52: "4", 53: "5", 54: "6" };
+  let btnMap = { 49: "#capture-label", 50: "#capture-batch", 51: "#capture-color-checker", 52: "#capture-sheer", 53: "#toggle-top-light", 54: "#execute-commands" };
   let key = keyMap[event.which];
   let btnId = btnMap[event.which];
 
@@ -512,6 +624,8 @@ $(document).keydown(function(event) {
     $("#capture-label").trigger("click");
   } else if (event.which === 50) {
     $("#capture-batch").trigger("click");
+  } else if (event.which === 51) {
+    $("#capture-color-checker").trigger("click");
   } else if (event.which === 52) {
     $("#capture-sheer").trigger("click");
   } else if (event.which === 54) {
@@ -525,6 +639,7 @@ $(document).ready(function() {
   const INACTIVITY_LIMIT = 300000; // 5 minutes in milliseconds
 
   startLiveView(WEBCAM_STREAM_URL);
+  startConnectionMonitoring();
 
   function resetInactivityTimer() {
     clearTimeout(inactivityTimeout);
@@ -634,11 +749,21 @@ $(document).ready(function() {
   });
 
   // --- Camera Settings Readout with Flash ---
+  let cameraSettingsRetries = 0;
+  const MAX_CAMERA_SETTINGS_RETRIES = 3;
+  
   function fetchCameraSettings() {
+    // Abort if too many retries
+    if (cameraSettingsRetries >= MAX_CAMERA_SETTINGS_RETRIES) {
+      return;
+    }
+    
     $.ajax({
       url: '/api/v1/camera-status/camera-configs/',
       type: 'GET',
+      timeout: 5000, // 5 second timeout
       success: function(response) {
+        cameraSettingsRetries = 0; // Reset retry counter on success
         let settings = response.data;
         if (settings && settings.length) {
           settings.forEach(setting => {
@@ -671,17 +796,26 @@ $(document).ready(function() {
             }
           });
         }
-        startLiveView(WEBCAM_STREAM_URL);
       },
-      error: function() {
-        showAlert("Failed to fetch camera settings", "danger");
-        startLiveView(WEBCAM_STREAM_URL);
+      error: function(xhr) {
+        cameraSettingsRetries++;
+        if (xhr.status === 0) {
+          // Network error, don't show alert for intermittent issues
+          console.warn("Network error fetching camera settings");
+        } else if (xhr.status === 404) {
+          console.warn("Camera settings endpoint not found");
+        } else {
+          // Only show alert for the first few errors
+          if (cameraSettingsRetries <= 2) {
+            showAlert("Failed to fetch camera settings", "warning");
+          }
+        }
       }
     });
   }
 
-  //fetchCameraSettings();
-  //setInterval(fetchCameraSettings, 2000);
+  fetchCameraSettings();
+  setInterval(fetchCameraSettings, 5000); // Increased interval from 2s to 5s
   fetchLightStatus();
   setInterval(fetchLightStatus, 30000);
 });
